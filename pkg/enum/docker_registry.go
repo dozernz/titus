@@ -1,0 +1,372 @@
+package enum
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"mime"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	registrytypes "github.com/google/go-containerregistry/pkg/v1/types"
+)
+
+var (
+	dockerRepositoryPattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
+	dockerTagPattern        = regexp.MustCompile(`^\w[\w.-]{0,127}$`)
+)
+
+// DockerRegistryEnumerator lists or scans images in a registry.
+type DockerRegistryEnumerator struct {
+	// ScanAllTags scans every tag when the target is a registry or namespace.
+	ScanAllTags bool
+
+	puller       *remote.Puller
+	registry     name.Registry
+	repository   *name.Repository
+	hubNamespace string
+	config       Config
+}
+
+// NewDockerRegistryEnumerator takes a repository reference in single-repository
+// mode, or a registry host with an optional port in registry-wide mode. Docker Hub
+// registry-wide operations take docker.io/<namespace>.
+func NewDockerRegistryEnumerator(target string, singleRepository bool, tls *bool, config Config) (*DockerRegistryEnumerator, error) {
+	target = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(target), "docker://"))
+	e := &DockerRegistryEnumerator{config: config}
+	opts := dockerNameOptions(tls)
+	if singleRepository {
+		ref, err := name.ParseReference(target, opts...)
+		if err != nil {
+			return nil, fmt.Errorf("parsing Docker repository %q: %w", target, err)
+		}
+		repo := ref.Context()
+		e.repository = &repo
+		e.registry = repo.Registry
+	} else {
+		host, namespace, _ := strings.Cut(strings.TrimRight(target, "/"), "/")
+		if host == "" || (namespace != "" && !isDockerHub(host)) {
+			return nil, fmt.Errorf("expected a Docker registry host with optional port, or docker.io/<namespace>, got %q", target)
+		}
+		if isDockerHub(host) {
+			if strings.Contains(namespace, "/") || !dockerRepositoryPattern.MatchString(namespace) {
+				return nil, fmt.Errorf("Docker Hub requires a namespace for registry-wide operations, for example docker.io/library")
+			}
+			if tls != nil && !*tls {
+				return nil, fmt.Errorf("Docker Hub requires HTTPS")
+			}
+			host = name.DefaultRegistry
+			e.hubNamespace = namespace
+		}
+		reg, err := name.NewRegistry(host, opts...)
+		if err != nil {
+			return nil, fmt.Errorf("parsing Docker registry %q: %w", host, err)
+		}
+		e.registry = reg
+	}
+	var err error
+	e.puller, err = newDockerPuller(e.registry, tls)
+	if err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// ListRepositories returns the selected repository or the registry's repositories in name order.
+func (e *DockerRegistryEnumerator) ListRepositories(ctx context.Context) ([]name.Repository, error) {
+	if e.repository != nil {
+		return []name.Repository{*e.repository}, nil
+	}
+	var names []string
+	if e.hubNamespace != "" {
+		entries, err := dockerHubEntries(ctx, e.hubNamespace, "")
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			names = append(names, e.hubNamespace+"/"+entry.Name)
+		}
+	} else {
+		var err error
+		names, err = e.puller.Catalog(ctx, e.registry)
+		if err != nil {
+			return nil, fmt.Errorf("listing Docker repositories on %s: %w", e.registry, err)
+		}
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	repositories := make([]name.Repository, 0, len(names))
+	for _, repo := range names {
+		if !dockerRepositoryPattern.MatchString(repo) {
+			return nil, fmt.Errorf("registry %s returned an invalid repository name %q", e.registry, repo)
+		}
+		repositories = append(repositories, e.registry.Repo(repo))
+	}
+	return repositories, nil
+}
+
+func (e *DockerRegistryEnumerator) Enumerate(ctx context.Context, callback blobCallback) error {
+	repositories, err := e.ListRepositories(ctx)
+	if err != nil {
+		return err
+	}
+	allTags := e.repository != nil || e.ScanAllTags
+	for _, repo := range repositories {
+		tags, err := e.tags(ctx, repo, !allTags)
+		if err != nil {
+			return err
+		}
+		if allTags {
+			for _, tag := range tags {
+				ref := repo.Tag(tag.Name)
+				src, err := pullDockerImage(ctx, e.puller, ref)
+				if err != nil {
+					return err
+				}
+				if err := e.scanImage(ctx, ref, src, callback); err != nil {
+					return err
+				}
+			}
+		} else if len(tags) > 0 {
+			if err := e.scanNewestTag(ctx, repo, tags, callback); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// DockerTag contains a tag name and its creation or last update timestamp.
+// A zero timestamp means the image supplies no date.
+type DockerTag struct {
+	Name      string    `json:"name"`
+	Timestamp time.Time `json:"last_updated"`
+}
+
+// ListTags returns repository tags in descending timestamp order.
+// Tags with equal or missing timestamps are ordered by name.
+func (e *DockerRegistryEnumerator) ListTags(ctx context.Context, repo name.Repository) ([]DockerTag, error) {
+	tags, err := e.tags(ctx, repo, true)
+	if err != nil {
+		return nil, err
+	}
+	for i := range tags {
+		if tags[i].Timestamp.IsZero() {
+			_, timestamp, err := e.datedImage(ctx, repo.Tag(tags[i].Name))
+			if err != nil {
+				return nil, err
+			}
+			tags[i].Timestamp = timestamp
+		}
+	}
+	slices.SortStableFunc(tags, func(a, b DockerTag) int {
+		return b.Timestamp.Compare(a.Timestamp)
+	})
+	return tags, nil
+}
+
+func (e *DockerRegistryEnumerator) tags(ctx context.Context, repo name.Repository, preferHubMetadata bool) ([]DockerTag, error) {
+	var entries []DockerTag
+	if preferHubMetadata && isDockerHub(repo.RegistryStr()) {
+		if repo.Scheme() == "http" {
+			return nil, fmt.Errorf("Docker Hub requires HTTPS")
+		}
+		namespace, repository, ok := strings.Cut(repo.RepositoryStr(), "/")
+		if !ok || strings.Contains(repository, "/") {
+			return nil, fmt.Errorf("expected a Docker Hub namespace and repository, got %s", repo)
+		}
+		var err error
+		entries, err = dockerHubEntries(ctx, namespace, repository)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		tags, err := e.puller.List(ctx, repo)
+		if err != nil {
+			return nil, fmt.Errorf("listing tags for %s: %w", repo, err)
+		}
+		for _, tag := range tags {
+			entries = append(entries, DockerTag{Name: tag})
+		}
+	}
+	slices.SortFunc(entries, func(a, b DockerTag) int {
+		if order := strings.Compare(a.Name, b.Name); order != 0 {
+			return order
+		}
+		return b.Timestamp.Compare(a.Timestamp)
+	})
+	entries = slices.CompactFunc(entries, func(a, b DockerTag) bool { return a.Name == b.Name })
+	for _, tag := range entries {
+		if !dockerTagPattern.MatchString(tag.Name) {
+			return nil, fmt.Errorf("registry returned an invalid tag %q for %s", tag.Name, repo)
+		}
+	}
+	return entries, nil
+}
+
+func (e *DockerRegistryEnumerator) scanNewestTag(ctx context.Context, repo name.Repository, tags []DockerTag, callback blobCallback) error {
+	var best DockerTag
+	var bestImage *imageSource
+	for _, tag := range tags {
+		ref := repo.Tag(tag.Name)
+		var src *imageSource
+		if tag.Timestamp.IsZero() {
+			var err error
+			src, tag.Timestamp, err = e.datedImage(ctx, ref)
+			if err != nil {
+				return err
+			}
+		}
+		// Tags are sorted by name. Prefer latest only when dates are equal
+		// or missing, otherwise keep the first name for a stable tie-break.
+		if best.Name == "" || tag.Timestamp.After(best.Timestamp) ||
+			(tag.Timestamp.Equal(best.Timestamp) && tag.Name == "latest") {
+			best, bestImage = tag, src
+		}
+	}
+	ref := repo.Tag(best.Name)
+	if bestImage == nil {
+		var err error
+		bestImage, err = pullDockerImage(ctx, e.puller, ref)
+		if err != nil {
+			return err
+		}
+	}
+	return e.scanImage(ctx, ref, bestImage, callback)
+}
+
+func (e *DockerRegistryEnumerator) datedImage(ctx context.Context, ref name.Tag) (*imageSource, time.Time, error) {
+	desc, err := e.puller.Get(ctx, ref)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("fetching manifest for %s: %w", ref, err)
+	}
+	src, err := dockerDescriptorImage(desc)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("opening image %s: %w", ref, err)
+	}
+	timestamp, err := dockerTagCreated(src, desc.Manifest)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("reading creation date for %s: %w", ref, err)
+	}
+	return src, timestamp, nil
+}
+
+func (e *DockerRegistryEnumerator) scanImage(ctx context.Context, ref name.Tag, src *imageSource, callback blobCallback) error {
+	image := NewDockerImageEnumerator(ref.Name(), e.config)
+	if err := image.enumerateImage(ctx, src, callback); err != nil {
+		return fmt.Errorf("scanning Docker image %s: %w", ref, err)
+	}
+	return nil
+}
+
+func pullDockerImage(ctx context.Context, puller *remote.Puller, ref name.Reference) (*imageSource, error) {
+	desc, err := puller.Get(ctx, ref)
+	if err != nil {
+		return nil, fmt.Errorf("pulling image %q: %w", ref, err)
+	}
+	src, err := dockerDescriptorImage(desc)
+	if err != nil {
+		return nil, fmt.Errorf("opening image %q: %w", ref, err)
+	}
+	return src, nil
+}
+
+func dockerDescriptorImage(desc *remote.Descriptor) (*imageSource, error) {
+	if mediaType, _, err := mime.ParseMediaType(string(desc.MediaType)); err == nil {
+		desc.MediaType = registrytypes.MediaType(mediaType)
+	}
+	schema1 := desc.MediaType.IsSchema1()
+	if !schema1 && !desc.MediaType.IsImage() && !desc.MediaType.IsIndex() {
+		// Some older registries serve the manifest as generic JSON.
+		var header struct{ SchemaVersion int }
+		schema1 = json.Unmarshal(desc.Manifest, &header) == nil && header.SchemaVersion == 1
+	}
+	var img v1.Image
+	var err error
+	if schema1 {
+		img, err = desc.Schema1()
+	} else {
+		img, err = desc.Image()
+		if err != nil && desc.MediaType.IsIndex() {
+			img, err = dockerNonDefaultPlatform(desc, err)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &imageSource{Image: img, ParallelLayers: true, Schema1: schema1}, nil
+}
+
+func dockerNonDefaultPlatform(desc *remote.Descriptor, defaultErr error) (v1.Image, error) {
+	index, err := desc.ImageIndex()
+	if err != nil {
+		return nil, defaultErr
+	}
+	manifest, err := index.IndexManifest()
+	if err != nil {
+		return nil, defaultErr
+	}
+	for _, child := range manifest.Manifests {
+		p := child.Platform
+		if p != nil && p.OS == "linux" && p.Architecture == "amd64" {
+			return nil, defaultErr
+		}
+	}
+	for _, child := range manifest.Manifests {
+		p := child.Platform
+		if child.MediaType.IsImage() && p != nil && p.OS != "unknown" && p.Architecture != "unknown" {
+			return index.Image(child.Digest)
+		}
+	}
+	return nil, defaultErr
+}
+
+type schema1HistoryEntry struct {
+	V1Compatibility string `json:"v1Compatibility"`
+}
+
+func dockerSchema1History(manifest []byte) ([]schema1HistoryEntry, error) {
+	var parsed struct {
+		History []schema1HistoryEntry `json:"history"`
+	}
+	if err := json.Unmarshal(manifest, &parsed); err != nil {
+		return nil, fmt.Errorf("decoding Docker schema 1 manifest: %w", err)
+	}
+	return parsed.History, nil
+}
+
+func dockerTagCreated(src *imageSource, manifest []byte) (time.Time, error) {
+	if src.Schema1 {
+		history, err := dockerSchema1History(manifest)
+		if err != nil || len(history) == 0 {
+			return time.Time{}, err
+		}
+		var config struct {
+			Created time.Time `json:"created"`
+		}
+		err = json.Unmarshal([]byte(history[0].V1Compatibility), &config)
+		return config.Created, err
+	}
+	config, err := src.Image.ConfigFile()
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !config.Created.IsZero() {
+		return config.Created.Time, nil
+	}
+	var annotated struct {
+		Annotations map[string]string `json:"annotations"`
+	}
+	if err := json.Unmarshal(manifest, &annotated); err != nil {
+		return time.Time{}, err
+	}
+	if created := annotated.Annotations["org.opencontainers.image.created"]; created != "" {
+		return time.Parse(time.RFC3339Nano, created)
+	}
+	return time.Time{}, nil
+}

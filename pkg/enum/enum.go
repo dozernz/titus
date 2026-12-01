@@ -24,6 +24,9 @@ type ExtractionLimits struct {
 	MaxDepth       int   // Max nested archive depth (5 default)
 	MaxPages       int   // Max pages to extract from PDF files (50 default, 0 = unlimited)
 	SQLiteRowLimit int   // Max rows per table for SQLite extraction (0 = unlimited, default 1000)
+	// ExperimentalBinaryScan enables compiled string extraction and UTF-16
+	// decoding in nested archives.
+	ExperimentalBinaryScan bool
 }
 
 // DefaultExtractionLimits returns the default extraction safety limits.

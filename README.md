@@ -59,8 +59,17 @@ titus scan github.com/org/repo
 # Scan a public GitLab project (no token needed)
 titus scan gitlab.com/namespace/project
 
+# Scan remote files one at a time, deleting each temporary download after scanning
+titus scan --url https://example.com/config.txt --url https://example.com/archive.zip --extract all
+
+# Read additional URLs from a file (one URL per line)
+titus scan --url-file urls.txt --extract all
+
 # Scan git history for secrets in past commits
 titus scan --git path/to/repo
+
+# Scan all local repositories beneath a parent directory, including their history
+titus scan --git path/to/parent
 
 # Scan a Docker / OCI image (pulled from a registry — no docker daemon required)
 titus scan --docker alpine:latest
@@ -135,12 +144,16 @@ Tokens are optional for public repositories. Set `GITHUB_TOKEN` or `GITLAB_TOKEN
 
 ### Docker / OCI Image Scanning
 
-Scan container images directly — no docker daemon, no `docker` binary required. Titus pulls images straight from any OCI registry over HTTPS (using credentials from `~/.docker/config.json`), or reads images from a local `docker save` tarball or OCI image layout directory. It then scans image manifest/config metadata and every regular file in every layer, including lower-layer files deleted by later layers (since secrets can remain recoverable from image history).
+Titus scans container images directly from an OCI registry, a local `docker save` tarball, an OCI image layout directory, or a Docker Distribution registry ZIP. It scans image manifest and config metadata and every regular file in every layer, including lower-layer files deleted by later layers. Registry pulls work without a Docker daemon or `docker` binary.
 
 ```bash
 # Pull from a registry and scan
 titus scan --docker alpine:latest
 titus scan docker://ghcr.io/owner/repo:tag
+
+# Pull from registries on custom ports
+titus scan --docker --docker-ssl=true registry.example.com:5443/team/app:latest
+titus scan docker://registry.example.com:5000/team/app:latest --docker-ssl=false
 
 # Scan an image saved to a tarball:
 #   docker save my-app:latest -o my-app.tar
@@ -151,7 +164,48 @@ titus scan --docker ./my-app.tar
 #   docker buildx build --output type=oci,dest=./img/ .
 #   skopeo copy docker://my-app:latest oci:./img:latest
 titus scan --docker ./img/
+
+# Scan every tag in a Docker Distribution registry backup offline
+titus scan --docker ./DockerRegistry.zip
+
+# Scan multiple registry backups together
+titus scan --docker ./RegistryA.zip ./RegistryB.zip
 ```
+
+Put the port in the image reference as `host:port/repository:tag`. Use `--docker-ssl=true` to require HTTPS with normal certificate verification or `--docker-ssl=false` for plain HTTP. Omit the flag for automatic protocol selection.
+
+For a registry ZIP, use `--docker` or `--docker-scan-all`. Titus reads the tag links and blobs under `docker/registry/v2/`, including exports nested under `Layers/` and ZIP entries written with Windows backslashes. It scans every tagged image and each platform in its manifest index directly from the ZIP. Missing foreign layers are reported and skipped.
+
+Registry ZIP scans print repository and tag counts to stderr, followed by a progress line after each image is read. Use `--quiet` to hide these progress lines.
+
+Multiple ZIP paths passed to `--docker` or `--docker-scan-all` share one scan and datastore. Titus reuses identical registry layers and metadata across the archives, matches each distinct content blob once, and records each archive and tag location. With `--output :auto:`, the combined datastore is `docker-registry-zips.ds`.
+
+```bash
+# Scan every tag in one repository
+titus scan --docker-all-tags --docker-ssl=false registry.example.com:5000/team/app
+
+# List fully qualified repository names, one per line
+titus scan --docker-list-images --docker-ssl=false registry.example.com:5000
+
+# List tags and timestamps for one repository
+titus scan --docker-list-tags --docker-ssl=false registry.example.com:5000/team/app
+
+# List every repository with its tags and timestamps
+titus scan --docker-list-all --docker-ssl=false registry.example.com:5000
+
+# Scan the newest tag in each repository
+titus scan --docker-all-images --docker-ssl=false registry.example.com:5000
+
+# Scan every tag in every repository
+titus scan --docker-scan-all --docker-ssl=false registry.example.com:5000
+
+# List repositories in a public Docker Hub namespace
+titus scan --docker-list-images docker.io/library
+```
+
+Registry-wide operations use the registry catalog or a public Docker Hub namespace. For the newest tag, Titus reads `history[0].v1Compatibility.created` from Docker schema 1 manifests, the image creation date from Docker schema 2 or OCI images, or `last_updated` for Docker Hub tags. When dates are equal or all missing, Titus prefers `latest` if present and otherwise uses alphabetical order. The newest-tag scan skips repositories without tags.
+
+The tag listings use the same timestamps and show tags newest first under each repository. Timestamps use UTC. Tags with no date appear as `(unknown)`.
 
 Authentication uses your existing Docker / Podman config (`~/.docker/config.json`, `${XDG_RUNTIME_DIR}/containers/auth.json`). Private registries that need a fresh login should first be authenticated with `docker login` (or `podman login`, or `crane auth login`) — titus does not prompt for credentials.
 
@@ -234,7 +288,14 @@ titus scan path/to/files --extract=all
 titus scan path/to/files --extract=xlsx,docx,pdf,zip
 ```
 
-Supported formats include Office documents (xlsx, docx, pptx, odp, ods, odt), PDFs, Jupyter notebooks, SQLite databases, email (eml, rtf), and archives (zip, tar, tar.gz, jar, war, ear, apk, ipa, crx, xpi, 7z). Archives are recursively extracted up to configurable depth and size limits.
+Supported formats include Office documents (xlsx, docx, pptx, odp, ods, odt), PDFs, Jupyter notebooks, SQLite databases, email (eml, rtf), and archives (zip, tar, tar.gz, jar, war, ear, apk, ipa, crx, xpi, 7z, nupkg, snupkg). Archives are recursively extracted up to configurable depth and size limits.
+
+```bash
+# Include compiled binaries and UTF-16 text inside supported nested archives
+titus scan --docker --extract=all --experimental-binary-scan ./DockerRegistry.zip
+```
+
+`--experimental-binary-scan` extracts printable ASCII strings, including ASCII-range UTF-16LE and UTF-16BE strings, from compiled binaries such as DLLs, EXEs and ELF files. Findings use line positions in the extracted text. With archive extraction enabled, it also decodes UTF-16 text inside ZIP, TAR, GZ and 7z files. The existing file and extraction size limits apply.
 
 ```bash
 # Tune extraction limits for large codebases
@@ -276,7 +337,7 @@ titus scan path/to/code
 # (calls AWS STS/IAM and GitHub API for supported credential types)
 titus scan path/to/code --score-scope
 
-# Override the accessibility context (default: auto-detected from git remote)
+# Override the accessibility context (default: private, no network requests)
 titus scan path/to/code --accessibility public   # no penalty for public repos
 titus scan path/to/code --accessibility private  # -25 penalty (default for local scans)
 ```
@@ -525,6 +586,12 @@ If you can't install the C library — or want a fully portable, static binary �
 ```bash
 # Portable pure-Go binary (no CGO, no vectorscan)
 make build-pure
+
+# Cross-compile the Windows x64 CLI to dist/titus-windows-amd64.exe
+make build-windows
+
+# Cross-compile with MinGW and Windows static libhs configured through pkg-config
+make build-windows-vectorscan
 
 # Fully static binary
 make build-static

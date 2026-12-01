@@ -118,7 +118,7 @@ const (
 	AccessibilityPublic = "public"
 	// AccessibilityPrivate means the code is not world-readable; -25 to all scores.
 	AccessibilityPrivate = "private"
-	// AccessibilityAuto means detect from git remote; defaults to Private on failure.
+	// AccessibilityAuto is a legacy alias for Private; no network access.
 	AccessibilityAuto = "auto"
 )
 
@@ -147,9 +147,7 @@ type scannerConfig struct {
 	// Match timeout for regexp2 pattern execution
 	matchTimeout time.Duration
 	// Accessibility fields
-	accessibility       string // "public", "private", "auto"
-	accessibilityTarget string // for auto-detection: git repo root path
-	scmToken            string // for auto-detection: SCM API token (GitHub, GitLab, or Bitbucket)
+	accessibility string // "public", "private", "auto"
 }
 
 // Option configures a Scanner.
@@ -218,31 +216,20 @@ func WithScopeBudget(d time.Duration) Option {
 // WithAccessibility sets the code-accessibility mode for score adjustment.
 // Accepted values: AccessibilityPublic, AccessibilityPrivate, AccessibilityAuto.
 // Private code receives a -25 score penalty on all findings.
-// Auto-detection inspects the git remote of target (set via WithAccessibilityTarget)
-// and calls the appropriate SCM API with the token set via WithSCMToken.
-// Defaults to no accessibility adjustment (same as not calling this option).
+// Defaults to Private. Auto is a legacy alias for Private; no network calls
+// are made to determine visibility.
 func WithAccessibility(mode string) Option {
 	return func(c *scannerConfig) { c.accessibility = mode }
 }
 
-// WithAccessibilityTarget sets the filesystem path used for git remote detection
-// when WithAccessibility(AccessibilityAuto) is configured.
-func WithAccessibilityTarget(target string) Option {
-	return func(c *scannerConfig) { c.accessibilityTarget = target }
+// WithAccessibilityTarget is a compatibility no-op. Visibility is local-only.
+func WithAccessibilityTarget(_ string) Option {
+	return func(*scannerConfig) {}
 }
 
-// WithSCMToken sets the SCM API token used for repository visibility detection
-// when WithAccessibility(AccessibilityAuto) is configured. The token is forwarded
-// to whichever SCM platform matches the git remote URL:
-//   - GitHub: sent as Authorization: Bearer {token}
-//   - GitLab: sent as PRIVATE-TOKEN: {token}
-//   - Bitbucket: sent as Authorization: Bearer {token}
-//
-// Each platform also accepts a platform-specific environment variable as a
-// fallback (GITHUB_TOKEN, GITLAB_TOKEN, BITBUCKET_TOKEN) when no token is
-// supplied via this option.
-func WithSCMToken(token string) Option {
-	return func(c *scannerConfig) { c.scmToken = token }
+// WithSCMToken is a compatibility no-op. Visibility is local-only.
+func WithSCMToken(_ string) Option {
+	return func(*scannerConfig) {}
 }
 
 // WithMatchTimeout sets the per-match timeout for regexp2 pattern execution.
@@ -287,6 +274,7 @@ func NewScanner(opts ...Option) (*Scanner, error) {
 	config := &scannerConfig{
 		contextLines:      2,
 		validationWorkers: 4,
+		accessibility:     AccessibilityPrivate,
 	}
 
 	for _, opt := range opts {
@@ -336,14 +324,7 @@ func NewScanner(opts ...Option) (*Scanner, error) {
 	}
 
 	// Resolve accessibility once at construction time
-	var resolvedAccess accessibility.Accessibility
-	if config.accessibility != "" {
-		resolvedAccess = accessibility.Resolve(
-			config.accessibility,
-			config.accessibilityTarget,
-			config.scmToken,
-		)
-	}
+	resolvedAccess := accessibility.Resolve(config.accessibility, "", "")
 
 	return &Scanner{
 		matcher:          m,
@@ -521,7 +502,7 @@ func (s *Scanner) matchesToFindings(ctx context.Context, matches []*Match) ([]*F
 			if s.scoringEngine != nil {
 				f.Score = s.scoringEngine.Score(ctx, f, []*Match{m}, r)
 				// Apply accessibility modifier if configured
-				if s.config.accessibility != "" && s.resolvedAccess == accessibility.Private {
+				if s.resolvedAccess == accessibility.Private {
 					accessibility.Apply(f.Score)
 				}
 			}

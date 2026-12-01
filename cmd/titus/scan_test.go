@@ -1,12 +1,16 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,12 +55,168 @@ func TestScanCommand_DockerFlag(t *testing.T) {
 	assert.Equal(t, "false", flag.DefValue)
 }
 
+func TestScanCommand_DockerListings(t *testing.T) {
+	const (
+		schema1 = "application/vnd.docker.distribution.manifest.v1+json"
+		schema2 = "application/vnd.docker.distribution.manifest.v2+json"
+		config  = `{"created":"2025-09-01T00:00:00Z"}`
+	)
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(config)))
+	responses := map[string]struct {
+		body      string
+		mediaType string
+	}{
+		"/v2/{$}":                      {body: "{}"},
+		"/v2/_catalog":                 {body: `{"repositories":["team/b","team/empty","team/a"]}`},
+		"/v2/team/a/tags/list":         {body: `{"tags":["unknown","older","newer"]}`},
+		"/v2/team/b/tags/list":         {body: `{"tags":["edge"]}`},
+		"/v2/team/empty/tags/list":     {body: `{"tags":[]}`},
+		"/v2/team/a/manifests/newer":   {`{"schemaVersion":1,"history":[{"v1Compatibility":"{\"created\":\"2026-02-01T05:04:05.120919+02:00\"}"}]}`, schema1},
+		"/v2/team/a/manifests/older":   {`{"schemaVersion":1,"history":[{"v1Compatibility":"{\"created\":\"2025-08-01T00:00:00Z\"}"}]}`, schema1},
+		"/v2/team/a/manifests/unknown": {`{"schemaVersion":1,"history":[{"v1Compatibility":"{}"}]}`, schema1},
+		"/v2/team/b/manifests/edge":    {fmt.Sprintf(`{"schemaVersion":2,"config":{"mediaType":"application/vnd.docker.container.image.v1+json","size":%d,"digest":%q}}`, len(config), digest), schema2},
+		"/v2/team/b/blobs/" + digest:   {body: config},
+	}
+	mux := http.NewServeMux()
+	for path, response := range responses {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) {
+			if response.mediaType != "" {
+				w.Header().Set("Content-Type", response.mediaType)
+			}
+			_, _ = io.WriteString(w, response.body)
+		})
+	}
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	host := server.Listener.Addr().String()
+
+	imageA := host + "/team/a\n- newer (2026-02-01T03:04:05.120919Z)\n- older (2025-08-01T00:00:00Z)\n- unknown (unknown)\n"
+	for _, tc := range []struct {
+		flag, target, want string
+	}{
+		{"docker-list-images", host, host + "/team/a\n" + host + "/team/b\n" + host + "/team/empty\n"},
+		{"docker-list-tags", "docker://" + host + "/team/a:older", imageA},
+		{"docker-list-all", host, imageA + host + "/team/b\n- edge (2025-09-01T00:00:00Z)\n" + host + "/team/empty\n"},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			cmd := &cobra.Command{}
+			for _, name := range []string{tc.flag, "docker-ssl"} {
+				flag := scanCmd.Flags().Lookup(name)
+				require.NotNil(t, flag)
+				previous, changed := flag.Value.String(), flag.Changed
+				t.Cleanup(func() {
+					require.NoError(t, flag.Value.Set(previous))
+					flag.Changed = changed
+				})
+				cmd.Flags().AddFlag(flag)
+			}
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetContext(t.Context())
+			require.NoError(t, cmd.ParseFlags([]string{"--" + tc.flag, "--docker-ssl=false", tc.target}))
+			require.NoError(t, runScan(cmd, cmd.Flags().Args()))
+			require.Equal(t, tc.want, out.String())
+		})
+	}
+}
+
+func TestScanCommand_DockerRegistryZIP(t *testing.T) {
+	manifest := fmt.Sprintf(`{"schemaVersion":1,"history":[{"v1Compatibility":%q}]}`,
+		fmt.Sprintf(`{"example":%q}`, strings.TrimSpace(locTestSecret)))
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(manifest)))
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	for name, content := range map[string]string{
+		"Layers/docker/registry/v2/blobs/sha256/" + digest[:2] + "/" + digest + "/data":       manifest,
+		"Layers/docker/registry/v2/repositories/team/app/_manifests/tags/stable/current/link": "sha256:" + digest,
+	} {
+		entry, err := writer.Create(name)
+		require.NoError(t, err)
+		_, err = io.WriteString(entry, content)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	filename := filepath.Join(t.TempDir(), "DockerRegistry.zip")
+	require.NoError(t, os.WriteFile(filename, archive.Bytes(), 0o600))
+	second := filepath.Join(t.TempDir(), "Other Registry.zip")
+	require.NoError(t, os.WriteFile(second, archive.Bytes(), 0o600))
+	require.Equal(t, "DockerRegistry.zip.ds", dockerAutoOutputName(filename))
+
+	for _, name := range []string{"docker", "docker-scan-all"} {
+		t.Run(name, func(t *testing.T) {
+			flag := scanCmd.Flags().Lookup(name)
+			require.NotNil(t, flag)
+			previous, changed := flag.Value.String(), flag.Changed
+			t.Cleanup(func() {
+				require.NoError(t, flag.Value.Set(previous))
+				flag.Changed = changed
+			})
+			cmd := &cobra.Command{}
+			cmd.Flags().AddFlag(flag)
+			require.NoError(t, cmd.ParseFlags([]string{"--" + name, filename}))
+			out := scanForTest(t, cmd.Flags().Arg(0), ":memory:", "json", false)
+			matches := scanJSONMatches(t, out)
+			require.NotEmpty(t, matches)
+			require.Equal(t, locTestRuleID, matches[0].RuleID)
+			require.Contains(t, string(out), "DockerRegistry.zip/team/app:stable/config.json")
+			out = scanForTest(t, filename, ":memory:", "json", false, second)
+			matches = scanJSONMatches(t, out)
+			require.Equal(t, 2, len(matches))
+			for _, match := range matches {
+				require.Len(t, match.Locations, 2)
+			}
+			require.Contains(t, string(out), "Other Registry.zip/team/app:stable/config.json")
+		})
+	}
+	for _, suppressProgress := range []bool{false, true} {
+		t.Run(fmt.Sprintf("quiet=%t", suppressProgress), func(t *testing.T) {
+			previous := quiet
+			quiet = suppressProgress
+			t.Cleanup(func() { quiet = previous })
+			var diagnostics bytes.Buffer
+			enumerator, err := createDockerEnumerator(filename, nil, &diagnostics)
+			require.NoError(t, err)
+			require.NoError(t, enumerator.Enumerate(t.Context(), func([]byte, types.BlobID, types.Provenance) error {
+				return nil
+			}))
+			if suppressProgress {
+				require.Empty(t, diagnostics.String())
+			} else {
+				require.Contains(t, diagnostics.String(), "[docker] Finished reading image 1/1 team/app:stable\n")
+			}
+		})
+	}
+}
+
 func TestScanCommand_OutputFlagMentionsAuto(t *testing.T) {
 	cmd, _, err := rootCmd.Find([]string{"scan"})
 	require.NoError(t, err)
 	flag := cmd.Flags().Lookup("output")
 	require.NotNil(t, flag)
 	assert.Contains(t, flag.Usage, ":auto:")
+}
+
+func TestScanCommand_ExperimentalBinaryScan(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "app.dll")
+	raw := append([]byte{0, 0xff, 0}, []byte(locTestSecret)...)
+	require.NoError(t, os.WriteFile(filename, raw, 0o600))
+	flag := scanCmd.Flags().Lookup("experimental-binary-scan")
+	require.NotNil(t, flag)
+	previous, changed := flag.Value.String(), flag.Changed
+	t.Cleanup(func() {
+		require.NoError(t, flag.Value.Set(previous))
+		flag.Changed = changed
+	})
+	for _, enabled := range []bool{false, true} {
+		require.NoError(t, flag.Value.Set(fmt.Sprint(enabled)))
+		matches := scanJSONMatches(t, scanForTest(t, filename, ":memory:", "json", false))
+		if enabled {
+			require.Len(t, matches, 1)
+			require.Equal(t, locTestRuleID, matches[0].RuleID)
+		} else {
+			require.Empty(t, matches)
+		}
+	}
 }
 
 func TestGitHubScanCmd_OutputFlagMentionsAuto(t *testing.T) {
@@ -67,16 +227,16 @@ func TestGitHubScanCmd_OutputFlagMentionsAuto(t *testing.T) {
 	assert.Contains(t, flag.Usage, ":auto:")
 }
 
-func TestCreateEnumerator_GitReturnsCombined(t *testing.T) {
-	// createEnumerator with useGit=true must return a *enum.CombinedEnumerator
+func TestCreateEnumerator_GitReturnsTree(t *testing.T) {
+	// createEnumerator with useGit=true must return a *enum.GitTreeEnumerator
 	// so that both git history and the working tree are scanned.
 	target := t.TempDir()
 
 	e, err := createEnumerator(target, true)
 	require.NoError(t, err)
 
-	_, ok := e.(*enum.CombinedEnumerator)
-	assert.True(t, ok, "createEnumerator(useGit=true) should return *enum.CombinedEnumerator, got %T", e)
+	_, ok := e.(*enum.GitTreeEnumerator)
+	assert.True(t, ok, "createEnumerator(useGit=true) should return *enum.GitTreeEnumerator, got %T", e)
 }
 
 func TestCreateEnumerator_NoGitReturnsFilesystem(t *testing.T) {
@@ -90,12 +250,10 @@ func TestCreateEnumerator_NoGitReturnsFilesystem(t *testing.T) {
 }
 
 func TestCreateDockerEnumerator_ReturnsDockerImageEnumerator(t *testing.T) {
-	e, err := createDockerEnumerator("example/app:latest")
+	e, err := createDockerEnumerator("example/app:latest", nil, io.Discard)
 	require.NoError(t, err)
 
-	dockerEnum, ok := e.(*enum.DockerImageEnumerator)
-	require.True(t, ok, "createDockerEnumerator should return *enum.DockerImageEnumerator, got %T", e)
-	assert.Equal(t, "example/app:latest", dockerEnum.Image)
+	assert.Equal(t, "example/app:latest", e.Image)
 }
 
 func TestCreateEnumerator_InvalidTarget(t *testing.T) {
@@ -485,14 +643,14 @@ type scanJSONMatchForTest struct {
 // scanForTest runs `titus scan <target>` through runScan with only the
 // synthetic location rule enabled and returns stdout. Every scan global it
 // sets is restored when the test ends.
-func scanForTest(t *testing.T, target, output, format string, git bool) []byte {
+func scanForTest(t *testing.T, target, output, format string, git bool, additionalTargets ...string) []byte {
 	t.Helper()
-	return scanExcludingForTest(t, target, output, format, git, "")
+	return scanExcludingForTest(t, target, output, format, git, "", additionalTargets...)
 }
 
 // scanExcludingForTest is scanForTest with --rules-exclude set, so a scan can
 // store a blob without matching it (the rule is enabled, then excluded).
-func scanExcludingForTest(t *testing.T, target, output, format string, git bool, exclude string) []byte {
+func scanExcludingForTest(t *testing.T, target, output, format string, git bool, exclude string, additionalTargets ...string) []byte {
 	t.Helper()
 	rulesFile := filepath.Join(t.TempDir(), "rules.yml")
 	writeRulesYAML(t, rulesFile, []ruleStub{{ID: locTestRuleID, BaseScore: 50}})
@@ -525,7 +683,7 @@ func scanExcludingForTest(t *testing.T, target, output, format string, git bool,
 	cmd.SetOut(&out)
 	cmd.SetErr(io.Discard)
 	cmd.SetContext(context.Background())
-	require.NoError(t, runScan(cmd, []string{target}))
+	require.NoError(t, runScan(cmd, append([]string{target}, additionalTargets...)))
 	return out.Bytes()
 }
 
@@ -1238,4 +1396,66 @@ func TestScan_IncrementalRescanRecordsNewLocation(t *testing.T) {
 
 		assert.Contains(t, datastoreOccurrencePaths(t, ds), "b/config.yml")
 	})
+}
+
+func TestScanE2E_GitParentDirectory(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"one", filepath.Join("group", "two")} {
+		repo := filepath.Join(root, dir)
+		gitRepoForTest(t, repo, "", map[string]string{"config.yml": locTestSecret})
+		gitForTest(t, repo, "rm", "config.yml")
+		gitForTest(t, repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "remove")
+	}
+	writeFileForTest(t, filepath.Join(root, "ordinary.txt"), locTestSecret)
+	got := scanJSONMatches(t, scanForTest(t, root, tempDatastore(t), "json", true))
+	require.Len(t, got, 1)
+	require.Len(t, got[0].Locations, 3)
+	var absolutePaths []string
+	for _, loc := range got[0].Locations {
+		require.NotNil(t, loc.AbsolutePath)
+		absolutePaths = append(absolutePaths, *loc.AbsolutePath)
+		if loc.Path == "config.yml" {
+			assert.NotNil(t, loc.Commit)
+		}
+	}
+	assert.ElementsMatch(t, []string{
+		filepath.Join(root, "one", "config.yml"),
+		filepath.Join(root, "group", "two", "config.yml"),
+		filepath.Join(root, "ordinary.txt"),
+	}, absolutePaths)
+}
+
+func TestScanE2E_URLFlags(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, locTestSecret)
+	}))
+	defer server.Close()
+	list := filepath.Join(t.TempDir(), "urls.txt")
+	require.NoError(t, os.WriteFile(list, []byte("# comment\n\n"+server.URL+"/second.txt\n"), 0600))
+
+	rulesFile := filepath.Join(t.TempDir(), "rules.yml")
+	writeRulesYAML(t, rulesFile, []ruleStub{{ID: locTestRuleID, BaseScore: 50}})
+	oldURLs, oldFiles := scanURLs, scanURLFiles
+	oldRules, oldInclude := scanRulesPath, scanRulesInclude
+	oldOutput, oldFormat := scanOutputPath, scanOutputFormat
+	t.Cleanup(func() {
+		scanURLs, scanURLFiles = oldURLs, oldFiles
+		scanRulesPath, scanRulesInclude = oldRules, oldInclude
+		scanOutputPath, scanOutputFormat = oldOutput, oldFormat
+	})
+	scanURLs = []string{server.URL + "/first.txt"}
+	scanURLFiles = []string{list}
+	scanRulesPath = rulesFile
+	scanRulesInclude = `^test\.locations\.`
+	scanOutputPath = tempDatastore(t)
+	scanOutputFormat = "json"
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	cmd.SetContext(context.Background())
+	require.NoError(t, runScan(cmd, nil))
+	matches := scanJSONMatches(t, out.Bytes())
+	require.Len(t, matches, 1)
+	require.Len(t, matches[0].Locations, 2)
+	assert.ElementsMatch(t, []string{server.URL + "/first.txt", server.URL + "/second.txt"}, locationPaths(matches[0].Locations))
 }

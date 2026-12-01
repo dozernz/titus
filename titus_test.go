@@ -204,13 +204,15 @@ func TestScannerWithScoring_FindingsHaveScore(t *testing.T) {
 	assert.Greater(t, f.Score.Base, 0, "base score should be positive")
 	assert.Greater(t, f.Score.Final, 0, "final score should be positive")
 	assert.NotEmpty(t, f.Score.SuggestedSeverity, "suggested severity should be set")
+	require.NotEmpty(t, f.Score.Applied)
+	assert.Equal(t, "code-accessibility", f.Score.Applied[len(f.Score.Applied)-1].Name)
 }
 
 // TestScannerWithAccessibilityPrivate_ScoreAdjusted verifies that
 // WithAccessibility(AccessibilityPrivate) applies the -25 penalty to scores.
 func TestScannerWithAccessibilityPrivate_ScoreAdjusted(t *testing.T) {
-	// Scanner without accessibility — get the base+modifier score.
-	baseScanner, err := NewScanner(WithScoring())
+	// Public scanner — get the base+modifier score.
+	baseScanner, err := NewScanner(WithScoring(), WithAccessibility(AccessibilityPublic))
 	require.NoError(t, err)
 	defer func() { _ = baseScanner.Close() }()
 
@@ -252,8 +254,8 @@ func TestScannerWithAccessibilityPrivate_ScoreAdjusted(t *testing.T) {
 // TestScannerWithAccessibilityPublic_NoAdjustment verifies that
 // WithAccessibility(AccessibilityPublic) does NOT apply a score penalty.
 func TestScannerWithAccessibilityPublic_NoAdjustment(t *testing.T) {
-	// Scanner without accessibility.
-	baseScanner, err := NewScanner(WithScoring())
+	// Public scanner — get the unadjusted score.
+	baseScanner, err := NewScanner(WithScoring(), WithAccessibility(AccessibilityPublic))
 	require.NoError(t, err)
 	defer func() { _ = baseScanner.Close() }()
 

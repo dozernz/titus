@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path"
 	"runtime"
@@ -40,11 +41,22 @@ const (
 type imageSource struct {
 	Image          v1.Image
 	ParallelLayers bool
+	Schema1        bool
 }
 
 // DockerImageEnumerator enumerates scan blobs from a Docker / OCI image.
 type DockerImageEnumerator struct {
 	Image string
+
+	// RegistryTLS selects HTTPS (true) or plain HTTP (false) for registry pulls.
+	// Nil uses the registry client's automatic protocol selection.
+	RegistryTLS *bool
+
+	// WarnFunc receives warnings about unavailable foreign layers in a registry ZIP.
+	WarnFunc func(string, ...any)
+
+	// ProgressFunc receives registry ZIP inventory and per-image progress.
+	ProgressFunc func(string, ...any)
 
 	config   Config
 	openFunc func(ctx context.Context, image string) (*imageSource, error)
@@ -52,16 +64,15 @@ type DockerImageEnumerator struct {
 
 // NewDockerImageEnumerator creates an enumerator for a Docker / OCI image
 // reference. The reference may be a registry ref (alpine:latest,
-// ghcr.io/foo/bar:v1), a path to a docker-save tarball, or a path to an OCI
-// image layout directory.
+// ghcr.io/foo/bar:v1), a docker-save tarball, an OCI image layout directory,
+// or a Docker Distribution registry ZIP.
 func NewDockerImageEnumerator(image string, config Config) *DockerImageEnumerator {
 	if parsed, ok := ParseDockerImageReference(image); ok {
 		image = parsed
 	}
 	return &DockerImageEnumerator{
-		Image:    image,
-		config:   config,
-		openFunc: openImage,
+		Image:  image,
+		config: config,
 	}
 }
 
@@ -75,20 +86,29 @@ func (e *DockerImageEnumerator) Enumerate(ctx context.Context, callback func(con
 	}
 	openFn := e.openFunc
 	if openFn == nil {
-		openFn = openImage
+		if IsLocalDockerRegistryZIP(e.Image) {
+			return e.enumerateRegistryZIP(ctx, e.Image, callback, nil)
+		}
+		openFn = e.openImage
 	}
 	src, err := openFn(ctx, e.Image)
 	if err != nil {
 		return err
 	}
-	if err := e.emitImageMetadata(ctx, src.Image, callback); err != nil {
+	return e.enumerateImage(ctx, src, callback)
+}
+
+func (e *DockerImageEnumerator) enumerateImage(ctx context.Context, src *imageSource, callback blobCallback) error {
+	if err := e.emitImageMetadata(ctx, src, callback); err != nil {
 		return err
 	}
 	layers, err := src.Image.Layers()
 	if err != nil {
 		return fmt.Errorf("listing image layers: %w", err)
 	}
-	return e.scanLayers(ctx, layers, src.ParallelLayers, callback)
+	return e.scanLayers(ctx, layers, src.ParallelLayers, func(ctx context.Context, layer v1.Layer) error {
+		return e.scanLayer(ctx, layer, src.Schema1, callback)
+	})
 }
 
 // normalizeImage trims whitespace and strips a docker:// prefix from
@@ -109,22 +129,42 @@ func (e *DockerImageEnumerator) normalizeImage() error {
 	return nil
 }
 
-func (e *DockerImageEnumerator) emitImageMetadata(ctx context.Context, img v1.Image, callback func(content []byte, blobID types.BlobID, prov types.Provenance) error) error {
-	manifest, err := img.RawManifest()
+func (e *DockerImageEnumerator) emitImageMetadata(ctx context.Context, src *imageSource, callback blobCallback) error {
+	manifest, err := src.Image.RawManifest()
 	if err != nil {
 		return fmt.Errorf("reading image manifest: %w", err)
 	}
 	if err := e.emitMetadata(ctx, manifest, "manifest.json", callback); err != nil {
 		return err
 	}
-	config, err := img.RawConfigFile()
+	if src.Schema1 {
+		return e.emitSchema1History(ctx, manifest, "", callback)
+	}
+	config, err := src.Image.RawConfigFile()
 	if err != nil {
 		return fmt.Errorf("reading image config: %w", err)
 	}
 	return e.emitMetadata(ctx, config, "config.json", callback)
 }
 
-func (e *DockerImageEnumerator) scanLayers(ctx context.Context, layers []v1.Layer, parallelOK bool, callback func(content []byte, blobID types.BlobID, prov types.Provenance) error) error {
+func (e *DockerImageEnumerator) emitSchema1History(ctx context.Context, manifest []byte, dir string, callback blobCallback) error {
+	history, err := dockerSchema1History(manifest)
+	if err != nil {
+		return err
+	}
+	for i, entry := range history {
+		filename := "config.json"
+		if i > 0 {
+			filename = fmt.Sprintf("history/%d.json", i)
+		}
+		if err := e.emitMetadata(ctx, []byte(entry.V1Compatibility), path.Join(dir, filename), callback); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *DockerImageEnumerator) scanLayers(ctx context.Context, layers []v1.Layer, parallel bool, scan func(context.Context, v1.Layer) error) error {
 	if len(layers) == 0 {
 		return nil
 	}
@@ -133,7 +173,7 @@ func (e *DockerImageEnumerator) scanLayers(ctx context.Context, layers []v1.Laye
 	if numReaders <= 0 {
 		numReaders = runtime.NumCPU()
 	}
-	if !parallelOK {
+	if !parallel {
 		// ggcr's tarball.Image re-scans the whole archive on every
 		// layer.Uncompressed(); parallel readers thrash the same file.
 		numReaders = 1
@@ -163,7 +203,7 @@ func (e *DockerImageEnumerator) scanLayers(ctx context.Context, layers []v1.Laye
 	for i := 0; i < numReaders; i++ {
 		g.Go(func() error {
 			for layer := range layersCh {
-				if err := e.scanLayer(ctx, layer, callback); err != nil {
+				if err := scan(ctx, layer); err != nil {
 					return err
 				}
 			}
@@ -180,12 +220,17 @@ func (e *DockerImageEnumerator) scanLayers(ctx context.Context, layers []v1.Laye
 	return nil
 }
 
-func (e *DockerImageEnumerator) scanLayer(ctx context.Context, layer v1.Layer, callback func(content []byte, blobID types.BlobID, prov types.Provenance) error) error {
-	diffID, err := layer.DiffID()
-	if err != nil {
-		return fmt.Errorf("reading layer diff id: %w", err)
+func (e *DockerImageEnumerator) scanLayer(ctx context.Context, layer v1.Layer, compressedDigest bool, callback blobCallback) error {
+	layerID := layer.DiffID
+	if compressedDigest {
+		// Registry archives and schema 1 already identify layers by this digest.
+		layerID = layer.Digest
 	}
-	layerName := diffID.String()
+	digest, err := layerID()
+	if err != nil {
+		return fmt.Errorf("reading layer ID: %w", err)
+	}
+	layerName := digest.String()
 
 	rc, err := layer.Uncompressed()
 	if err != nil {
@@ -206,7 +251,7 @@ func (e *DockerImageEnumerator) scanLayer(ctx context.Context, layer v1.Layer, c
 // docker-save tarball (file) or OCI image layout (directory); anything else
 // is parsed as a registry reference and pulled via the OCI distribution API.
 // No docker daemon or `docker` binary is required.
-func openImage(ctx context.Context, image string) (*imageSource, error) {
+func (e *DockerImageEnumerator) openImage(ctx context.Context, image string) (*imageSource, error) {
 	target := strings.TrimSpace(image)
 	if info, err := os.Stat(target); err == nil {
 		if info.IsDir() {
@@ -221,17 +266,31 @@ func openImage(ctx context.Context, image string) (*imageSource, error) {
 			return nil, err
 		}
 		return &imageSource{Image: img, ParallelLayers: false}, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, os.ErrNotExist) && !isInvalidDockerPath(err) {
 		return nil, fmt.Errorf("inspecting image source %q: %w", target, err)
 	}
 
-	ref, err := name.ParseReference(target)
+	ref, err := name.ParseReference(target, dockerNameOptions(e.RegistryTLS)...)
 	if err != nil {
 		return nil, fmt.Errorf("parsing image reference %q: %w", target, err)
 	}
-	img, err := remote.Image(ref,
+	puller, err := newDockerPuller(ref.Context().Registry, e.RegistryTLS)
+	if err != nil {
+		return nil, err
+	}
+	return pullDockerImage(ctx, puller, ref)
+}
+
+func dockerNameOptions(tls *bool) []name.Option {
+	if tls != nil && !*tls {
+		return []name.Option{name.Insecure}
+	}
+	return nil
+}
+
+func newDockerPuller(registry name.Registry, tls *bool) (*remote.Puller, error) {
+	opts := []remote.Option{
 		remote.WithAuthFromKeychain(authn.DefaultKeychain),
-		remote.WithContext(ctx),
 		remote.WithUserAgent(userAgent()),
 		remote.WithRetryBackoff(remote.Backoff{
 			Duration: registryRetryBaseDelay,
@@ -240,11 +299,35 @@ func openImage(ctx context.Context, image string) (*imageSource, error) {
 			Steps:    registryRetrySteps,
 			Cap:      registryRetryMaxDelay,
 		}),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("pulling image %q: %w", target, err)
 	}
-	return &imageSource{Image: img, ParallelLayers: true}, nil
+	if tls != nil {
+		scheme := "https"
+		if !*tls {
+			scheme = "http"
+		}
+		opts = append(opts, remote.WithTransport(registrySchemeTransport{
+			scheme:   scheme,
+			registry: registry.RegistryStr(),
+			next:     remote.DefaultTransport,
+		}))
+	}
+	return remote.NewPuller(opts...)
+}
+
+type registrySchemeTransport struct {
+	scheme   string
+	registry string
+	next     http.RoundTripper
+}
+
+func (t registrySchemeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// The registry client probes HTTPS first even with name.Insecure and
+	// allows HTTP fallback for some hosts. Enforce the explicit choice here.
+	// HTTP registries can still use HTTPS auth or storage on other hosts.
+	if (t.scheme == "https" || strings.EqualFold(req.URL.Host, t.registry)) && req.URL.Scheme != t.scheme {
+		return nil, fmt.Errorf("Docker registry connection set to %s, refusing %s request", t.scheme, req.URL.Scheme)
+	}
+	return t.next.RoundTrip(req)
 }
 
 // userAgent identifies titus to registries. Anonymous default-UA pulls are
@@ -336,7 +419,11 @@ func (e *DockerImageEnumerator) emitMetadata(ctx context.Context, content []byte
 	}
 
 	blobID := types.ComputeBlobID(content)
-	prov := types.ExtendedProvenance{
+	return callback(content, blobID, e.metadataProvenance(filename))
+}
+
+func (e *DockerImageEnumerator) metadataProvenance(filename string) types.ExtendedProvenance {
+	return types.ExtendedProvenance{
 		Payload: map[string]interface{}{
 			"source": "docker",
 			"image":  e.Image,
@@ -344,7 +431,6 @@ func (e *DockerImageEnumerator) emitMetadata(ctx context.Context, content []byte
 			"path":   dockerArchivePath(e.Image, filename),
 		},
 	}
-	return callback(content, blobID, prov)
 }
 
 func (e *DockerImageEnumerator) emitLayerFile(ctx context.Context, content []byte, layerName, memberPath string, callback func(content []byte, blobID types.BlobID, prov types.Provenance) error) error {
@@ -356,13 +442,10 @@ func (e *DockerImageEnumerator) emitLayerFile(ctx context.Context, content []byt
 
 	layerArchivePath := dockerArchivePath(e.Image, layerName)
 
-	content, isText := textContent(content)
+	ext := getExtension(memberPath)
+	content, isText := textContentForExtraction(content, ext, e.config.ExtractLimits)
 	if !isText {
-		if e.config.ExtractArchives == "" {
-			return nil
-		}
-		ext := getExtension(memberPath)
-		if !shouldExtract(e.config, ext) {
+		if !shouldExtract(e.config, ext, content) {
 			return nil
 		}
 		extracted, err := ExtractText(memberPath, content, e.config.ExtractLimits)

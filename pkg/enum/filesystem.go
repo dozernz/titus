@@ -17,6 +17,9 @@ import (
 // FilesystemEnumerator enumerates files from a filesystem directory.
 type FilesystemEnumerator struct {
 	config Config
+	// Set by GitTreeEnumerator to keep metadata and other repositories out
+	// of this filesystem pass. Each discovered repository gets its own pass.
+	gitRoots map[string]bool
 }
 
 // NewFilesystemEnumerator creates a new filesystem enumerator.
@@ -52,6 +55,14 @@ func (e *FilesystemEnumerator) Enumerate(ctx context.Context, callback func(cont
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
+		}
+
+		if e.gitRoots != nil && path != e.config.Root &&
+			(filepath.Base(path) == ".git" || e.gitRoots[path]) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 
 		if info.IsDir() {
@@ -156,13 +167,13 @@ func (e *FilesystemEnumerator) processFile(ctx context.Context, path string, cal
 		return nil
 	}
 
-	content, isText := textContent(content)
+	ext := getExtension(path)
+	content, isText := textContentForExtraction(content, ext, e.config.ExtractLimits)
 	binary := !isText
 
 	// Handle binary files with extraction enabled
-	if binary && e.config.ExtractArchives != "" {
-		ext := getExtension(path)
-		if shouldExtract(e.config, ext) {
+	if binary {
+		if shouldExtract(e.config, ext, content) {
 			extracted, err := ExtractText(path, content, e.config.ExtractLimits)
 			if err == nil && len(extracted) > 0 {
 				for _, ec := range extracted {
@@ -193,7 +204,10 @@ func (e *FilesystemEnumerator) processFile(ctx context.Context, path string, cal
 }
 
 // shouldExtract checks if a file type should be extracted based on config.
-func shouldExtract(config Config, ext string) bool {
+func shouldExtract(config Config, ext string, content []byte) bool {
+	if config.ExtractLimits.ExperimentalBinaryScan && isCompiledBinary(ext, content) {
+		return true
+	}
 	if config.ExtractArchives == "" {
 		return false
 	}

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:102f2df35e4033b486feccac2a379fb7e0029e14e6b62a606d78b75230e29db2",
+  "surfaceHash": "sha256:7af8981eb421f3e319acf209aa364ec5022e2574dba1389b798edd55a32b4fe8",
   "commands": [
     {
       "path": "titus",
@@ -2960,15 +2960,15 @@
     },
     {
       "path": "titus scan",
-      "use": "scan <target>",
+      "use": "scan [target] [registry-zip ...]",
       "short": "Scan a target for secrets",
       "runnable": true,
       "flags": [
         {
           "name": "accessibility",
           "type": "string",
-          "default": "auto",
-          "usage": "code accessibility: \"public\" (no penalty), \"private\" (-25 to all scores),\nor \"auto\" (detect via git remote/GitHub API, defaults to private if undetermined)"
+          "default": "private",
+          "usage": "code accessibility: \"public\" (no penalty), \"private\" (-25 to all scores),\nor \"auto\" (legacy alias for private; no network requests)"
         },
         {
           "name": "asana-attachment-max-size",
@@ -3004,7 +3004,55 @@
           "name": "docker",
           "type": "bool",
           "default": "false",
-          "usage": "Treat target as Docker image (uses docker image save)"
+          "usage": "Scan a Docker image reference, tarball, OCI layout, or registry ZIP"
+        },
+        {
+          "name": "docker-all-images",
+          "type": "bool",
+          "default": "false",
+          "usage": "Scan the newest tag of every repository at a Docker registry host or Docker Hub namespace"
+        },
+        {
+          "name": "docker-all-tags",
+          "type": "bool",
+          "default": "false",
+          "usage": "Scan every tag in a Docker repository"
+        },
+        {
+          "name": "docker-list-all",
+          "type": "bool",
+          "default": "false",
+          "usage": "List repositories with their tags and timestamps at a registry host or Docker Hub namespace"
+        },
+        {
+          "name": "docker-list-images",
+          "type": "bool",
+          "default": "false",
+          "usage": "List Docker repositories at a registry host or Docker Hub namespace"
+        },
+        {
+          "name": "docker-list-tags",
+          "type": "bool",
+          "default": "false",
+          "usage": "List tags and timestamps for one Docker repository"
+        },
+        {
+          "name": "docker-scan-all",
+          "type": "bool",
+          "default": "false",
+          "usage": "Scan every tag of every repository at a Docker registry host, Docker Hub namespace, or registry ZIP"
+        },
+        {
+          "name": "docker-ssl",
+          "type": "bool",
+          "default": "true",
+          "usage": "Force HTTPS when true or plain HTTP when false (automatic if omitted)"
+        },
+        {
+          "name": "experimental-binary-scan",
+          "type": "bool",
+          "default": "false",
+          "usage": "Extract printable strings from compiled binaries and decode UTF-16 inside extracted archives"
         },
         {
           "name": "extract",
@@ -3051,7 +3099,7 @@
           "name": "git",
           "type": "bool",
           "default": "false",
-          "usage": "Treat target as git repository (enumerate git history)"
+          "usage": "Recursively discover local git repositories and scan their history and working trees"
         },
         {
           "name": "ignore",
@@ -3146,6 +3194,18 @@
           "type": "bool",
           "default": "false",
           "usage": "Store file contents in blobs/ directory"
+        },
+        {
+          "name": "url",
+          "type": "stringArray",
+          "default": "[]",
+          "usage": "Download and scan a URL (repeatable; sequential)"
+        },
+        {
+          "name": "url-file",
+          "type": "stringArray",
+          "default": "[]",
+          "usage": "Read URLs from a file, one per line (repeatable)"
         },
         {
           "name": "validate",

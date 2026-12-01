@@ -40,10 +40,10 @@ const (
 // AsanaConfig configures the Asana enumerator.
 type AsanaConfig struct {
 	Token              string
-	BaseURL            string       // Optional; defaults to https://app.asana.com/api/1.0
-	Workspace          string       // Workspace GID
-	Team               string       // Team GID
-	Project            string       // Project GID
+	BaseURL            string // Optional; defaults to https://app.asana.com/api/1.0
+	Workspace          string // Workspace GID
+	Team               string // Team GID
+	Project            string // Project GID
 	IncludeAttachments bool
 	AttachmentMaxBytes int64        // Default 50MB
 	RatePerSec         float64      // Default 10.0
@@ -748,21 +748,19 @@ func (e *AsanaEnumerator) enumerateAttachments(ctx context.Context, workspaceGID
 			}
 
 			var isText bool
-			if content, isText = textContent(content); !isText {
+			ext := getExtension(att.Name)
+			if content, isText = textContentForExtraction(content, ext, e.cfg.ExtractLimits); !isText {
 				// Binary attachment: extract text from supported archive/document formats
 				// when the user has opted into extraction via --extract. Never emit raw
 				// binary to the matcher — regexp2 NFA blows up on rune-decoded binary
 				// content.
-				if e.cfg.ExtractArchives == "" {
-					continue
-				}
-				ext := getExtension(att.Name)
-				if !shouldExtract(e.cfg.Config, ext) {
+				if !shouldExtract(e.cfg.Config, ext, content) {
 					continue
 				}
 				extractLimits := e.cfg.ExtractLimits
 				if extractLimits.MaxSize == 0 && extractLimits.MaxTotal == 0 {
 					extractLimits = DefaultExtractionLimits()
+					extractLimits.ExperimentalBinaryScan = e.cfg.ExtractLimits.ExperimentalBinaryScan
 				}
 				extracted, err := ExtractText(att.Name, content, extractLimits)
 				if err != nil {

@@ -1,7 +1,7 @@
 # Titus Makefile
 # Build automation for secrets scanner
 
-.PHONY: all build build-pure build-static build-wasm build-extension test test-race vet lint clean integration-test static-test build-burp install-burp clean-burp clean-extension check-vectorscan build-migrate-scores migrate-scores-dryrun migrate-scores-apply score-lint test-validators test-orcarouter record-fixtures scan-fixtures cli-docs
+.PHONY: all build build-pure build-windows build-windows-vectorscan build-static build-wasm build-extension test test-race vet lint clean integration-test static-test build-burp install-burp clean-burp clean-extension check-vectorscan build-migrate-scores migrate-scores-dryrun migrate-scores-apply score-lint test-validators test-orcarouter record-fixtures scan-fixtures cli-docs
 
 VERSION ?= dev
 LDFLAGS := -ldflags "-s -w -X main.version=$(VERSION)"
@@ -152,6 +152,18 @@ migrate-scores-apply: build-migrate-scores
 build-pure:
 	@mkdir -p dist
 	GOWORK=off CGO_ENABLED=0 go build $(LDFLAGS) -o dist/titus ./cmd/titus
+
+# Cross-compile the pure-Go CLI for Windows x64
+build-windows:
+	@mkdir -p dist
+	GOWORK=off CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build $(LDFLAGS) -o dist/titus-windows-amd64.exe ./cmd/titus
+
+# Cross-compile using MinGW and a Windows-targeted static Vectorscan library.
+WINDOWS_CC ?= x86_64-w64-mingw32-gcc
+WINDOWS_CXX ?= x86_64-w64-mingw32-g++
+build-windows-vectorscan:
+	@mkdir -p dist
+	GOWORK=off CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC="$(WINDOWS_CC)" CXX="$(WINDOWS_CXX)" go build -tags vectorscan -ldflags '-s -w -X main.version=$(VERSION) -linkmode external -extldflags "-static"' -o dist/titus-windows-amd64-vectorscan.exe ./cmd/titus
 
 # Build statically linked binary (pure Go, no CGO required)
 build-static:

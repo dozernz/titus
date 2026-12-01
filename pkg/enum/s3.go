@@ -117,13 +117,13 @@ func (e *S3Enumerator) processObject(ctx context.Context, obj s3types.Object, ca
 
 	s3Path := fmt.Sprintf("s3://%s/%s", e.Bucket, key)
 
-	content, isText := textContent(content)
+	ext := getExtension(key)
+	content, isText := textContentForExtraction(content, ext, e.config.ExtractLimits)
 	binary := !isText
 
 	// Handle binary files with extraction enabled
-	if binary && e.config.ExtractArchives != "" {
-		ext := getExtension(key)
-		if shouldExtract(e.config, ext) {
+	if binary {
+		if shouldExtract(e.config, ext, content) {
 			extracted, err := ExtractText(key, content, e.config.ExtractLimits)
 			if err == nil && len(extracted) > 0 {
 				for _, ec := range extracted {

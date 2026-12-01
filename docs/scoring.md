@@ -51,7 +51,7 @@ These flags control scoring behavior when running `titus scan`:
 | `--score-scope` | disabled | Enables **dynamic** modifiers that make live HTTP or SDK API calls to verify whether a discovered credential is active. Disabled by default because it sends real network requests. |
 | `--score-timeout duration` | `10s` | Per-modifier timeout for HTTP/SDK calls when `--score-scope` is enabled. |
 | `--score-budget duration` | `60s` | Total time budget for scoring a single finding across all its modifiers. |
-| `--accessibility string` | `auto` | Controls the code-accessibility modifier applied by the `scan-context` scorer. Options: `public` (no penalty), `private` (−25 to all scores), `auto` (detect from git remote or GitHub API; defaults to `private` if undetermined). |
+| `--accessibility string` | `private` | Controls the code-accessibility modifier applied by the `scan-context` scorer. Options: `public` (no penalty), `private` (−25 to all scores), `auto` (legacy alias for `private`). No network requests are made to determine visibility. |
 
 Source: `cmd/titus/scan.go`
 
@@ -398,7 +398,7 @@ scanner, err := titus.NewScanner(
     titus.WithScoring(titus.ScopeEnabled(true)),
 )
 
-// Set accessibility context explicitly (disables auto-detection)
+// Override the default private accessibility context
 scanner, err := titus.NewScanner(
     titus.WithScoring(),
     titus.WithAccessibility("public"),   // "public" or "private"

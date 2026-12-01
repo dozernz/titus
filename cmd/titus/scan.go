@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -50,7 +52,16 @@ var (
 	scanOutputPath          string
 	scanOutputFormat        string
 	scanGit                 bool
+	scanURLs                []string
+	scanURLFiles            []string
 	scanDocker              bool
+	scanDockerSSL           bool
+	scanDockerAllTags       bool
+	scanDockerListImages    bool
+	scanDockerListTags      bool
+	scanDockerListAll       bool
+	scanDockerAllImages     bool
+	scanDockerScanAll       bool
 	scanMaxFileSize         int64
 	scanContextLines        int
 	scanIncremental         bool
@@ -58,6 +69,7 @@ var (
 	scanValidateWorkers     int
 	scanStoreBlobs          bool
 	scanExtractArchivesFlag extensionsValue
+	scanExperimentalBinary  bool
 	extractMaxSize          string
 	extractMaxTotal         string
 	scanAccessibility       string // "public" | "private" | "auto"
@@ -86,10 +98,10 @@ var (
 )
 
 var scanCmd = &cobra.Command{
-	Use:   "scan <target>",
+	Use:   "scan [target] [registry-zip ...]",
 	Short: "Scan a target for secrets",
 	Long:  "Scan a file, directory, git repository, Docker image, or remote GitHub/GitLab repository for secrets using detection rules.\nSupports github.com/org/repo and gitlab.com/namespace/project URLs for direct remote scanning.\nUse --docker for image references or prefix the target with docker://.",
-	Args:  cobra.ExactArgs(1),
+	Args:  cobra.ArbitraryArgs,
 	RunE:  runScan,
 }
 
@@ -100,8 +112,18 @@ func init() {
 	scanCmd.Flags().StringVar(&scanRuleset, "ruleset", "default", "Ruleset to use: default, np.assets, np.hashes, all (all = no filtering)")
 	scanCmd.Flags().StringVar(&scanOutputPath, "output", "titus.ds", "Output datastore path (:memory: for in-memory, :auto: to derive from target name)")
 	scanCmd.Flags().StringVar(&scanOutputFormat, "format", "human", "Output format: json, sarif, human")
-	scanCmd.Flags().BoolVar(&scanGit, "git", false, "Treat target as git repository (enumerate git history)")
-	scanCmd.Flags().BoolVar(&scanDocker, "docker", false, "Treat target as Docker image (uses docker image save)")
+	scanCmd.Flags().StringArrayVar(&scanURLs, "url", nil, "Download and scan a URL (repeatable; sequential)")
+	scanCmd.Flags().StringArrayVar(&scanURLFiles, "url-file", nil, "Read URLs from a file, one per line (repeatable)")
+	scanCmd.Flags().BoolVar(&scanGit, "git", false, "Recursively discover local git repositories and scan their history and working trees")
+	scanCmd.Flags().BoolVar(&scanDocker, "docker", false, "Scan a Docker image reference, tarball, OCI layout, or registry ZIP")
+	scanCmd.Flags().BoolVar(&scanDockerSSL, "docker-ssl", true, "Force HTTPS when true or plain HTTP when false (automatic if omitted)")
+	scanCmd.Flags().BoolVar(&scanDockerAllTags, "docker-all-tags", false, "Scan every tag in a Docker repository")
+	scanCmd.Flags().BoolVar(&scanDockerListImages, "docker-list-images", false, "List Docker repositories at a registry host or Docker Hub namespace")
+	scanCmd.Flags().BoolVar(&scanDockerListTags, "docker-list-tags", false, "List tags and timestamps for one Docker repository")
+	scanCmd.Flags().BoolVar(&scanDockerListAll, "docker-list-all", false, "List repositories with their tags and timestamps at a registry host or Docker Hub namespace")
+	scanCmd.Flags().BoolVar(&scanDockerAllImages, "docker-all-images", false, "Scan the newest tag of every repository at a Docker registry host or Docker Hub namespace")
+	scanCmd.Flags().BoolVar(&scanDockerScanAll, "docker-scan-all", false, "Scan every tag of every repository at a Docker registry host, Docker Hub namespace, or registry ZIP")
+	scanCmd.MarkFlagsMutuallyExclusive("docker-all-tags", "docker-list-images", "docker-list-tags", "docker-list-all", "docker-all-images", "docker-scan-all")
 	scanCmd.Flags().Int64Var(&scanMaxFileSize, "max-file-size", 10*1024*1024, "Maximum file size to scan (bytes)")
 	scanCmd.Flags().IntVar(&scanContextLines, "context-lines", 3, "Lines of context before/after matches (0 to disable)")
 	scanCmd.Flags().BoolVar(&scanIncremental, "incremental", false, "Skip already-scanned blobs")
@@ -109,6 +131,7 @@ func init() {
 	scanCmd.Flags().IntVar(&scanValidateWorkers, "validate-workers", 4, "number of concurrent validation workers")
 	scanCmd.Flags().BoolVar(&scanStoreBlobs, "store-blobs", false, "Store file contents in blobs/ directory")
 	scanCmd.Flags().Var(&scanExtractArchivesFlag, "extract", "Extract text from binary files (extensions: xlsx,docx,pdf,zip or 'all')")
+	scanCmd.Flags().BoolVar(&scanExperimentalBinary, "experimental-binary-scan", false, "Extract printable strings from compiled binaries and decode UTF-16 inside extracted archives")
 	scanCmd.Flags().StringVar(&extractMaxSize, "extract-max-size", "10MB", "Max uncompressed size per extracted file")
 	scanCmd.Flags().StringVar(&extractMaxTotal, "extract-max-total", "100MB", "Max total bytes to extract from one archive")
 	scanCmd.Flags().IntVar(&extractMaxDepth, "extract-max-depth", 5, "Max nested archive depth")
@@ -120,9 +143,9 @@ func init() {
 	scanCmd.Flags().IntVar(&scanReaders, "readers", 0, "Number of parallel file readers (0 = NumCPU)")
 	scanCmd.Flags().StringVar(&scanIgnoreFile, "ignore", "", "Path to gitignore-style ignore file (replaces built-in defaults; use /dev/null to disable)")
 	scanCmd.Flags().BoolVar(&scanIncludeNoisy, "include-noisy", false, "Enable rules marked noisy: true (off by default; high false-positive rate)")
-	scanCmd.Flags().StringVar(&scanAccessibility, "accessibility", "auto",
+	scanCmd.Flags().StringVar(&scanAccessibility, "accessibility", "private",
 		`code accessibility: "public" (no penalty), "private" (-25 to all scores),`+"\n"+
-			`or "auto" (detect via git remote/GitHub API, defaults to private if undetermined)`)
+			`or "auto" (legacy alias for private; no network requests)`)
 	scanCmd.Flags().BoolVar(&scanScopeEnabled, "score-scope", false,
 		"enable HTTP dynamic scoring modifiers (calls external APIs to determine secret scope/permissions)")
 	scanCmd.Flags().DurationVar(&scanScoreTimeout, "score-timeout", 10*time.Second,
@@ -145,6 +168,7 @@ type blobJob struct {
 	content []byte
 	blobID  types.BlobID
 	prov    types.Provenance
+	size    int64
 	// known marks a blob an earlier --incremental scan already matched: it is
 	// not matched again, only its location is recorded.
 	known bool
@@ -188,23 +212,76 @@ func matchJob(m matcher.Matcher, job blobJob) ([]*types.Match, error) {
 }
 
 func runScan(cmd *cobra.Command, args []string) error {
-	target := args[0]
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	urls, err := scanURLInputs(scanURLs, scanURLFiles)
+	if err != nil {
+		return err
+	}
+	isURLMode := len(scanURLs) > 0 || len(scanURLFiles) > 0
+	if isURLMode && len(args) > 0 {
+		return fmt.Errorf("--url and --url-file cannot be combined with a positional target")
+	}
+	if isURLMode && (scanGit || scanDocker || scanDockerAllTags || scanDockerAllImages || scanDockerScanAll || scanDockerListImages || scanDockerListTags || scanDockerListAll) {
+		return fmt.Errorf("URL scanning cannot be combined with --git or Docker scan flags")
+	}
+	if !isURLMode && len(args) == 0 {
+		return fmt.Errorf("scan requires a target, --url, or --url-file")
+	}
+	if isURLMode && len(urls) == 0 {
+		return fmt.Errorf("no URLs were provided")
+	}
+	target := "urls"
+	if !isURLMode {
+		target = args[0]
+	}
 	dockerImage := target
-	isDockerTarget := scanDocker
+	isDockerTarget := scanDocker || scanDockerAllTags || scanDockerAllImages || scanDockerScanAll
 	if parsedImage, ok := enum.ParseDockerImageReference(target); ok {
 		dockerImage = parsedImage
 		isDockerTarget = true
 	}
+	var registryTLS *bool
+	if cmd.Flags().Changed("docker-ssl") {
+		useTLS := scanDockerSSL
+		registryTLS = &useTLS
+	}
+	listDocker := scanDockerListImages || scanDockerListTags || scanDockerListAll
+	var registryZIPs []string
+	if isDockerTarget && !listDocker && !scanDockerAllTags && !scanDockerAllImages {
+		if len(args) > 1 || enum.IsLocalDockerRegistryZIP(strings.TrimSpace(dockerImage)) {
+			for _, target := range args {
+				if image, ok := enum.ParseDockerImageReference(target); ok {
+					target = image
+				}
+				target = strings.TrimSpace(target)
+				if !enum.IsLocalDockerRegistryZIP(target) {
+					return fmt.Errorf("expected a local Docker registry ZIP, got %q", target)
+				}
+				registryZIPs = append(registryZIPs, target)
+			}
+		}
+	}
+	if len(args) > 1 && len(registryZIPs) == 0 {
+		return fmt.Errorf("multiple targets require Docker registry ZIP scan mode")
+	}
+	if listDocker {
+		return listDockerRegistry(ctx, cmd.OutOrStdout(), dockerImage, registryTLS)
+	}
 
 	if scanOutputPath == ":auto:" {
-		if isDockerTarget {
+		if len(registryZIPs) > 1 {
+			scanOutputPath = "docker-registry-zips.ds"
+		} else if isDockerTarget {
 			scanOutputPath = dockerAutoOutputName(dockerImage)
 		} else {
 			scanOutputPath = resolveAutoOutput(target)
 		}
 	}
 
-	if !isDockerTarget {
+	if !isDockerTarget && !isURLMode {
 		// Check if target is a GitHub or GitLab URL
 		if repoTarget, ok := parseRepoURL(target); ok {
 			return runRepoScan(cmd, repoTarget)
@@ -291,16 +368,34 @@ func runScan(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "[warn] --score-scope set without --validate; dynamic modifiers will use unvalidated credentials (results may be less accurate)\n")
 	}
 
-	// Resolve code accessibility for score adjustment.
-	// Use GITHUB_TOKEN env var for auto-detection; the user can also pass --accessibility directly.
-	ghToken := os.Getenv("GITHUB_TOKEN")
-	accessibility := ResolveAccessibility(scanAccessibility, target, ghToken)
+	// Resolve code accessibility locally for score adjustment.
+	accessibility := ResolveAccessibility(scanAccessibility, "", "")
 
 	// Create enumerator
 	var enumerator enum.Enumerator
-	if isDockerTarget {
-		enumerator, err = createDockerEnumerator(dockerImage)
-	} else {
+	var dockerEnumerator *enum.DockerImageEnumerator
+	switch {
+	case isURLMode:
+		config, configErr := enumConfigForTarget("")
+		if configErr != nil {
+			return configErr
+		}
+		enumerator = &enum.URLEnumerator{URLs: urls, Config: config}
+	case scanDockerAllTags || scanDockerAllImages || (scanDockerScanAll && len(registryZIPs) == 0):
+		config, configErr := enumConfigForTarget(dockerImage)
+		if configErr != nil {
+			return configErr
+		}
+		registry, registryErr := enum.NewDockerRegistryEnumerator(dockerImage, scanDockerAllTags, registryTLS, config)
+		if registryErr != nil {
+			return fmt.Errorf("creating enumerator: %w", registryErr)
+		}
+		registry.ScanAllTags = scanDockerScanAll
+		enumerator = registry
+	case isDockerTarget:
+		dockerEnumerator, err = createDockerEnumerator(dockerImage, registryTLS, cmd.ErrOrStderr())
+		enumerator = dockerEnumerator
+	default:
 		enumerator, err = createEnumerator(target, scanGit)
 	}
 	if err != nil {
@@ -308,7 +403,6 @@ func runScan(cmd *cobra.Command, args []string) error {
 	}
 
 	// Scan with parallel workers
-	ctx := context.Background()
 	var matchCount atomic.Int64
 	var findingCount atomic.Int64
 	var skippedCount atomic.Int64
@@ -335,35 +429,56 @@ func runScan(cmd *cobra.Command, args []string) error {
 		if verbose {
 			fmt.Fprintf(os.Stderr, "[enumerate] Starting enumeration of %s\n", target)
 		}
-		return enumerator.Enumerate(ctx, func(content []byte, blobID types.BlobID, prov types.Provenance) error {
-			totalBytes.Add(int64(len(content)))
-			count := blobCount.Add(1)
-			if verbose && count%1000 == 0 {
-				fmt.Fprintf(os.Stderr, "[enumerate] %d files discovered (%d bytes)\n", count, totalBytes.Load())
-			}
-
-			// Check for incremental scanning
-			job := blobJob{content: content, blobID: blobID, prov: prov}
-			if scanIncremental {
-				send, skipped, err := incrementalJob(s, m, &job)
-				if err != nil {
-					return err
-				}
-				if skipped {
-					skippedCount.Add(1)
-				}
-				if !send {
-					return nil
-				}
-			}
-
+		sendJob := func(job blobJob) error {
 			select {
 			case jobs <- job:
 				return nil
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-		})
+		}
+		recordDuplicate := func(id types.BlobID, size int64, prov types.Provenance) error {
+			// Workers may commit this location before the matching worker.
+			// Keep the real blob size so either one can insert the blob row.
+			return sendJob(blobJob{blobID: id, size: size, prov: prov, stored: true})
+		}
+		var zipBlobs sync.Map
+		visit := func(content []byte, blobID types.BlobID, prov types.Provenance) error {
+			// Check for incremental scanning
+			job := blobJob{content: content, blobID: blobID, prov: prov, size: int64(len(content))}
+			var skipped bool
+			if scanIncremental {
+				var send bool
+				var err error
+				send, skipped, err = incrementalJob(s, m, &job)
+				if err != nil {
+					return err
+				}
+				if !send {
+					return nil
+				}
+			}
+			if len(registryZIPs) > 0 {
+				// Claim a blob only after the incremental check. Once claimed,
+				// a duplicate may insert the blob row before this worker runs.
+				if _, loaded := zipBlobs.LoadOrStore(blobID, struct{}{}); loaded {
+					return recordDuplicate(blobID, job.size, prov)
+				}
+			}
+			if skipped {
+				skippedCount.Add(1)
+			}
+			totalBytes.Add(job.size)
+			count := blobCount.Add(1)
+			if verbose && count%1000 == 0 {
+				fmt.Fprintf(os.Stderr, "[enumerate] %d files discovered (%d bytes)\n", count, totalBytes.Load())
+			}
+			return sendJob(job)
+		}
+		if len(registryZIPs) > 0 {
+			return dockerEnumerator.EnumerateRegistryZIPs(ctx, registryZIPs, visit, recordDuplicate)
+		}
+		return enumerator.Enumerate(ctx, visit)
 	})
 
 	// Consumer workers: match, compute line/col, validate, write to DB in batches
@@ -455,7 +570,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 				batch = append(batch, batchItem{
 					blobID:  job.blobID,
 					prov:    job.prov,
-					size:    int64(len(job.content)),
+					size:    job.size,
 					matches: matches,
 					locate:  job.known || len(matches) > 0 || matcher.HasPendingRetry(m, job.blobID),
 				})
@@ -784,6 +899,7 @@ func parseSize(sizeStr string) (int64, error) {
 func enumConfigForTarget(target string) (enum.Config, error) {
 	// Parse extraction limits
 	limits := enum.DefaultExtractionLimits()
+	limits.ExperimentalBinaryScan = scanExperimentalBinary
 
 	if extractMaxSize != "" {
 		size, err := parseSize(extractMaxSize)
@@ -822,21 +938,61 @@ func createEnumerator(target string, useGit bool) (enum.Enumerator, error) {
 	}
 
 	if useGit {
-		gitEnum := enum.NewGitEnumerator(config)
-		gitEnum.WalkAll = true
-		fsEnum := enum.NewFilesystemEnumerator(config)
-		return enum.NewCombinedEnumerator(gitEnum, fsEnum), nil
+		return enum.NewGitTreeEnumerator(config), nil
 	}
 
 	return enum.NewFilesystemEnumerator(config), nil
 }
 
-func createDockerEnumerator(image string) (enum.Enumerator, error) {
+func createDockerEnumerator(image string, registryTLS *bool, diagnostics io.Writer) (*enum.DockerImageEnumerator, error) {
 	config, err := enumConfigForTarget(image)
 	if err != nil {
 		return nil, err
 	}
-	return enum.NewDockerImageEnumerator(image, config), nil
+	enumerator := enum.NewDockerImageEnumerator(image, config)
+	enumerator.RegistryTLS = registryTLS
+	enumerator.WarnFunc = func(format string, args ...any) {
+		fmt.Fprintln(diagnostics, "[warn]", types.SanitizeDisplay(fmt.Sprintf(format, args...)))
+	}
+	if !quiet {
+		enumerator.ProgressFunc = func(format string, args ...any) {
+			fmt.Fprintln(diagnostics, "[docker]", types.SanitizeDisplay(fmt.Sprintf(format, args...)))
+		}
+	}
+	return enumerator, nil
+}
+
+func listDockerRegistry(ctx context.Context, out io.Writer, target string, registryTLS *bool) error {
+	registry, err := enum.NewDockerRegistryEnumerator(target, scanDockerListTags, registryTLS, enum.Config{})
+	if err != nil {
+		return err
+	}
+	repositories, err := registry.ListRepositories(ctx)
+	if err != nil {
+		return err
+	}
+	for _, repo := range repositories {
+		var tags []enum.DockerTag
+		if scanDockerListTags || scanDockerListAll {
+			tags, err = registry.ListTags(ctx, repo)
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintln(out, repo.Name()); err != nil {
+			return err
+		}
+		for _, tag := range tags {
+			date := "unknown"
+			if !tag.Timestamp.IsZero() {
+				date = tag.Timestamp.UTC().Format(time.RFC3339Nano)
+			}
+			if _, err := fmt.Fprintf(out, "- %s (%s)\n", tag.Name, date); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // repoTarget holds parsed repository URL information.
@@ -981,11 +1137,7 @@ func runRepoScan(cmd *cobra.Command, rt repoTarget) error {
 	}
 
 	// Resolve accessibility for score penalty (same logic as runScan).
-	ghToken := os.Getenv("GITHUB_TOKEN")
-	if rt.Platform == "gitlab" {
-		ghToken = os.Getenv("GITLAB_TOKEN")
-	}
-	repoAccessibility := ResolveAccessibility(scanAccessibility, rt.FullPath, ghToken)
+	repoAccessibility := ResolveAccessibility(scanAccessibility, "", "")
 
 	ctx := context.Background()
 	var matchCount atomic.Int64
@@ -1215,6 +1367,7 @@ func runS3Scan(cmd *cobra.Command, bucket, prefix string) error {
 
 	// Parse extraction limits
 	limits := enum.DefaultExtractionLimits()
+	limits.ExperimentalBinaryScan = scanExperimentalBinary
 	if extractMaxSize != "" {
 		size, err := parseSize(extractMaxSize)
 		if err != nil {
@@ -1479,6 +1632,7 @@ func runAsanaScan(cmd *cobra.Command, scope enum.AsanaScope, gid string) error {
 
 	// Parse extraction limits
 	limits := enum.DefaultExtractionLimits()
+	limits.ExperimentalBinaryScan = scanExperimentalBinary
 	if extractMaxSize != "" {
 		size, err := parseSize(extractMaxSize)
 		if err != nil {
@@ -1775,6 +1929,7 @@ func runGDriveScan(cmd *cobra.Command, scope enum.GDriveScope, driveID string) e
 
 	// Parse extraction limits
 	limits := enum.DefaultExtractionLimits()
+	limits.ExperimentalBinaryScan = scanExperimentalBinary
 	if extractMaxSize != "" {
 		size, err := parseSize(extractMaxSize)
 		if err != nil {
@@ -2292,6 +2447,9 @@ func dockerAutoOutputName(image string) string {
 	if image == "" {
 		return "docker-image.ds"
 	}
+	if enum.IsLocalDockerRegistryZIP(image) {
+		return filepath.Base(image) + ".ds"
+	}
 	if idx := strings.LastIndex(image, "@"); idx >= 0 {
 		image = image[:idx]
 	}
@@ -2324,4 +2482,33 @@ func buildScoringEngine() (scoringEngineInterface, error) {
 		Budget:       scanScoreBudget,
 	}
 	return scoring.NewEngine(allScorers, cfg), nil
+}
+
+// scanURLInputs keeps the supplied order: explicit URLs, then URL files in
+// flag order. Empty lines and comment lines in files are ignored.
+func scanURLInputs(explicit, files []string) ([]string, error) {
+	urls := append([]string(nil), explicit...)
+	for _, name := range files {
+		f, err := os.Open(name)
+		if err != nil {
+			return nil, fmt.Errorf("opening URL file %s: %w", name, err)
+		}
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 4096), 1024*1024)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line != "" && !strings.HasPrefix(line, "#") {
+				urls = append(urls, line)
+			}
+		}
+		err = scanner.Err()
+		closeErr := f.Close()
+		if err != nil {
+			return nil, fmt.Errorf("reading URL file %s: %w", name, err)
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+	}
+	return urls, nil
 }

@@ -8,11 +8,15 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/praetorian-inc/titus/pkg/types"
 	"github.com/stretchr/testify/assert"
@@ -29,6 +33,73 @@ func TestParseDockerImageReference(t *testing.T) {
 
 	_, ok = ParseDockerImageReference("docker://")
 	assert.False(t, ok)
+}
+
+func TestDockerImageEnumeratorRegistryPort(t *testing.T) {
+	logger := log.New(io.Discard, "", 0)
+	httpServer := httptest.NewServer(registry.New(registry.Logger(logger)))
+	defer httpServer.Close()
+	httpsServer := httptest.NewTLSServer(registry.New(registry.Logger(logger)))
+	defer httpsServer.Close()
+
+	const image = "team/image:v1"
+	const body = "test registry layer"
+	archive := buildDockerImageArchive(t, map[string][]byte{
+		"app/config.txt": []byte(body),
+	})
+	src, err := imageFromBytesOpenFunc(t, archive, image)(t.Context(), image)
+	require.NoError(t, err)
+
+	httpTarget := httpServer.Listener.Addr().String() + "/" + image
+	httpRef, err := name.NewTag(httpTarget, name.Insecure)
+	require.NoError(t, err)
+	require.NoError(t, remote.Write(httpRef, src.Image, remote.WithContext(t.Context())))
+
+	httpsTarget := httpsServer.Listener.Addr().String() + "/" + image
+	httpsRef, err := name.NewTag(httpsTarget)
+	require.NoError(t, err)
+	httpsTransport := httpsServer.Client().Transport
+	require.NoError(t, remote.Write(httpsRef, src.Image, remote.WithContext(t.Context()), remote.WithTransport(httpsTransport)))
+
+	useHTTP, useHTTPS := false, true
+	for _, tt := range []struct {
+		name      string
+		target    string
+		tls       *bool
+		trustCert bool
+		wantError string
+	}{
+		{name: "auto", target: httpTarget},
+		{name: "plain HTTP", target: httpTarget, tls: &useHTTP},
+		{name: "trusted HTTPS", target: httpsTarget, tls: &useHTTPS, trustCert: true},
+		{name: "untrusted HTTPS", target: httpsTarget, tls: &useHTTPS, wantError: "certificate signed by unknown authority"},
+		{name: "HTTPS required", target: httpTarget, tls: &useHTTPS, wantError: "refusing http request"},
+		{name: "HTTP required", target: httpsTarget, tls: &useHTTP, wantError: "refusing https request"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.trustCert {
+				// The test server's client trusts its certificate.
+				original := remote.DefaultTransport
+				remote.DefaultTransport = httpsTransport
+				t.Cleanup(func() { remote.DefaultTransport = original })
+			}
+			enumerator := NewDockerImageEnumerator("docker://"+tt.target, Config{})
+			enumerator.RegistryTLS = tt.tls
+			var got string
+			err := enumerator.Enumerate(t.Context(), func(content []byte, _ types.BlobID, prov types.Provenance) error {
+				if file, ok := prov.(types.ArchiveProvenance); ok && file.MemberPath == "app/config.txt" {
+					got = string(content)
+				}
+				return nil
+			})
+			if tt.wantError != "" {
+				require.ErrorContains(t, err, tt.wantError)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, body, got)
+		})
+	}
 }
 
 func TestDockerImageEnumeratorEnumeratesMetadataAndLayerFiles(t *testing.T) {

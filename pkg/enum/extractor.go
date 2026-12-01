@@ -38,7 +38,6 @@ type extractState struct {
 	limits ExtractionLimits
 }
 
-
 // getExtension returns the file extension, handling .tar.gz specially.
 // filepath.Ext("file.tar.gz") returns ".gz", but we need ".tar.gz".
 func getExtension(path string) string {
@@ -48,6 +47,7 @@ func getExtension(path string) string {
 	}
 	return strings.ToLower(filepath.Ext(path))
 }
+
 // ExtractText extracts text from supported binary files (xlsx, docx, pptx, pdf, zip, tar, ipynb).
 func ExtractText(path string, content []byte, limits ExtractionLimits) ([]ExtractedContent, error) {
 	state := &extractState{
@@ -74,6 +74,9 @@ func extractWithState(path string, content []byte, state *extractState) (result 
 	}
 
 	ext := getExtension(path)
+	if state.limits.ExperimentalBinaryScan && isCompiledBinary(ext, content) {
+		return extractBinaryStrings(content, state), nil
+	}
 
 	switch ext {
 	case ".xlsx":
@@ -84,7 +87,7 @@ func extractWithState(path string, content []byte, state *extractState) (result 
 		return extractPPTX(content)
 	case ".pdf":
 		return extractPDF(content, state.limits)
-	case ".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".xpi", ".crx":
+	case ".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".xpi", ".crx", ".nupkg", ".snupkg":
 		return extractZIPWithState(content, state)
 	case ".gz":
 		return extractGZ(content, state)
@@ -406,7 +409,7 @@ func extractTar(content []byte, isGzipped bool, state *extractState) ([]Extracte
 
 		// Check if it's a nested extractable file
 		ext := getExtension(header.Name)
-		if isExtractable(ext) {
+		if isExtractable(ext) || (state.limits.ExperimentalBinaryScan && isCompiledBinary(ext, data)) {
 			// Recurse with incremented depth
 			nestedState := &extractState{
 				depth:  state.depth + 1,
@@ -427,7 +430,8 @@ func extractTar(content []byte, isGzipped bool, state *extractState) ([]Extracte
 		}
 
 		// Skip binary files
-		if isBinaryContent(data) {
+		data, isText := extractedText(data, state.limits)
+		if !isText {
 			continue
 		}
 
@@ -470,7 +474,7 @@ func extractGZ(content []byte, state *extractState) ([]ExtractedContent, error) 
 
 	// Check for nested extractable files
 	ext := getExtension(name)
-	if isExtractable(ext) {
+	if isExtractable(ext) || (state.limits.ExperimentalBinaryScan && isCompiledBinary(ext, data)) {
 		nestedState := &extractState{
 			depth:  state.depth + 1,
 			total:  state.total,
@@ -491,7 +495,8 @@ func extractGZ(content []byte, state *extractState) ([]ExtractedContent, error) 
 	}
 
 	// Skip binary content
-	if isBinaryContent(data) {
+	data, isText := extractedText(data, state.limits)
+	if !isText {
 		return nil, nil
 	}
 
@@ -585,7 +590,7 @@ func extractZIPWithState(content []byte, state *extractState) ([]ExtractedConten
 
 		// Check if it's a nested extractable file
 		ext := getExtension(file.Name)
-		if isExtractable(ext) {
+		if isExtractable(ext) || (state.limits.ExperimentalBinaryScan && isCompiledBinary(ext, data)) {
 			// Recurse with incremented depth
 			nestedState := &extractState{
 				depth:  state.depth + 1,
@@ -606,7 +611,8 @@ func extractZIPWithState(content []byte, state *extractState) ([]ExtractedConten
 		}
 
 		// Skip binary files
-		if isBinaryContent(data) {
+		data, isText := extractedText(data, state.limits)
+		if !isText {
 			continue
 		}
 
@@ -622,7 +628,7 @@ func extractZIPWithState(content []byte, state *extractState) ([]ExtractedConten
 // isExtractable checks if a file extension is extractable.
 func isExtractable(ext string) bool {
 	switch ext {
-	case ".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".xpi", ".crx", ".gz", ".xlsx", ".docx", ".pptx", ".pdf", ".tar", ".tar.gz", ".tgz", ".ipynb", ".odt", ".ods", ".odp", ".eml", ".rtf", ".sqlite", ".db", ".7z":
+	case ".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".xpi", ".crx", ".nupkg", ".snupkg", ".gz", ".xlsx", ".docx", ".pptx", ".pdf", ".tar", ".tar.gz", ".tgz", ".ipynb", ".odt", ".ods", ".odp", ".eml", ".rtf", ".sqlite", ".db", ".7z":
 		return true
 	}
 	return false
@@ -636,6 +642,16 @@ func isBinaryContent(content []byte) bool {
 	}
 	return bytes.IndexByte(content[:checkSize], 0) != -1
 }
+
+// Archive members historically used the null-byte check directly. Enable
+// the existing UTF-16 text decoder only when experimental scanning is enabled.
+func extractedText(data []byte, limits ExtractionLimits) ([]byte, bool) {
+	if limits.ExperimentalBinaryScan {
+		return textContent(data)
+	}
+	return data, !isBinaryContent(data)
+}
+
 // extractOpenDocument extracts text from OpenDocument files (.odt, .ods, .odp).
 func extractOpenDocument(content []byte) ([]ExtractedContent, error) {
 	reader := bytes.NewReader(content)
@@ -826,7 +842,7 @@ func extract7z(content []byte, state *extractState) ([]ExtractedContent, error) 
 
 		// Check for nested extractable files
 		ext := getExtension(file.Name)
-		if isExtractable(ext) {
+		if isExtractable(ext) || (state.limits.ExperimentalBinaryScan && isCompiledBinary(ext, data)) {
 			state.depth++
 			if state.depth <= state.limits.MaxDepth {
 				nested, _ := extractWithState(file.Name, data, state)
@@ -841,7 +857,8 @@ func extract7z(content []byte, state *extractState) ([]ExtractedContent, error) 
 			continue
 		}
 
-		if isBinaryContent(data) {
+		data, isText := extractedText(data, state.limits)
+		if !isText {
 			continue
 		}
 

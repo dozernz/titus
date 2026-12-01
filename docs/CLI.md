@@ -3,7 +3,7 @@
 # titus CLI reference
 
 Every command, alias and flag below is derived from the cobra command tree, not from prose.
-Schema version 1, surface hash `sha256:102f2df35e4033b486feccac2a379fb7e0029e14e6b62a606d78b75230e29db2`.
+Schema version 1, surface hash `sha256:7af8981eb421f3e319acf209aa364ec5022e2574dba1389b798edd55a32b4fe8`.
 
 Regenerate with `make cli-docs` after adding, removing or renaming a command or a flag.
 
@@ -1052,20 +1052,28 @@ List available rules
 
 Scan a target for secrets
 
-- Usage: `titus scan <target>`
+- Usage: `titus scan [target] [registry-zip ...]`
 - Aliases: *(none)*
 
 ### Flags
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--accessibility` |  | string | `auto` | code accessibility: "public" (no penalty), "private" (-25 to all scores), or "auto" (detect via git remote/GitHub API, defaults to private if undetermined) |
+| `--accessibility` |  | string | `private` | code accessibility: "public" (no penalty), "private" (-25 to all scores), or "auto" (legacy alias for private; no network requests) |
 | `--asana-attachment-max-size` |  | int64 | `52428800` | Maximum Asana attachment size in bytes to download |
 | `--asana-concurrency` |  | int | `0` | Number of workers processing tasks within a project (0 = use default of 5) |
 | `--asana-include-attachments` |  | bool | `false` | Download and scan Asana-hosted file attachments |
 | `--asana-rate-limit` |  | float64 | `10` | Asana API requests per second (free tier ≈ 2.5/sec; paid tier ≈ 25/sec) |
 | `--context-lines` |  | int | `3` | Lines of context before/after matches (0 to disable) |
-| `--docker` |  | bool | `false` | Treat target as Docker image (uses docker image save) |
+| `--docker` |  | bool | `false` | Scan a Docker image reference, tarball, OCI layout, or registry ZIP |
+| `--docker-all-images` |  | bool | `false` | Scan the newest tag of every repository at a Docker registry host or Docker Hub namespace |
+| `--docker-all-tags` |  | bool | `false` | Scan every tag in a Docker repository |
+| `--docker-list-all` |  | bool | `false` | List repositories with their tags and timestamps at a registry host or Docker Hub namespace |
+| `--docker-list-images` |  | bool | `false` | List Docker repositories at a registry host or Docker Hub namespace |
+| `--docker-list-tags` |  | bool | `false` | List tags and timestamps for one Docker repository |
+| `--docker-scan-all` |  | bool | `false` | Scan every tag of every repository at a Docker registry host, Docker Hub namespace, or registry ZIP |
+| `--docker-ssl` |  | bool | `true` | Force HTTPS when true or plain HTTP when false (automatic if omitted) |
+| `--experimental-binary-scan` |  | bool | `false` | Extract printable strings from compiled binaries and decode UTF-16 inside extracted archives |
 | `--extract` |  | extensions |  | Extract text from binary files (extensions: xlsx,docx,pdf,zip or 'all') |
 | `--extract-max-depth` |  | int | `5` | Max nested archive depth |
 | `--extract-max-size` |  | string | `10MB` | Max uncompressed size per extracted file |
@@ -1073,7 +1081,7 @@ Scan a target for secrets
 | `--format` |  | string | `human` | Output format: json, sarif, human |
 | `--gdrive-concurrency` |  | int | `0` | Google Drive parallel file workers (default 5; 0 = use default; clamped to [1, 100]) |
 | `--gdrive-rate-limit` |  | float64 | `0` | Google Drive API requests per second (default 16; 0 = use default). Per-user cap is ~325k quota units/min |
-| `--git` |  | bool | `false` | Treat target as git repository (enumerate git history) |
+| `--git` |  | bool | `false` | Recursively discover local git repositories and scan their history and working trees |
 | `--ignore` |  | string |  | Path to gitignore-style ignore file (replaces built-in defaults; use /dev/null to disable) |
 | `--include-noisy` |  | bool | `false` | Enable rules marked noisy: true (off by default; high false-positive rate) |
 | `--incremental` |  | bool | `false` | Skip already-scanned blobs |
@@ -1089,6 +1097,8 @@ Scan a target for secrets
 | `--score-timeout` |  | duration | `10s` | per-modifier HTTP timeout for dynamic scoring (default 10s) |
 | `--sqlite-row-limit` |  | int | `1000` | Max rows per table for SQLite extraction (0 for unlimited) |
 | `--store-blobs` |  | bool | `false` | Store file contents in blobs/ directory |
+| `--url` |  | stringArray | `[]` | Download and scan a URL (repeatable; sequential) |
+| `--url-file` |  | stringArray | `[]` | Read URLs from a file, one per line (repeatable) |
 | `--validate` |  | bool | `false` | validate detected secrets against their source APIs |
 | `--validate-workers` |  | int | `4` | number of concurrent validation workers |
 | `--workers` |  | int | `NumCPU` | Number of parallel scan workers |

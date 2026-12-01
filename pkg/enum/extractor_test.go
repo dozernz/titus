@@ -668,7 +668,7 @@ func TestGetExtension(t *testing.T) {
 // TestIsExtractable tests the isExtractable helper function.
 func TestIsExtractable(t *testing.T) {
 	extractable := []string{
-		".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".xpi", ".crx",
+		".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".xpi", ".crx", ".nupkg", ".snupkg",
 		".xlsx", ".docx", ".pptx", ".pdf", ".tar", ".tar.gz", ".tgz",
 		".ipynb", ".odt", ".ods", ".odp", ".eml", ".rtf", ".sqlite", ".db", ".7z",
 	}
