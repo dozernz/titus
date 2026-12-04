@@ -1,5 +1,6 @@
 # Titus Makefile
 # Build automation for secrets scanner
+GOBIN := $(shell go env GOPATH)/bin
 
 .PHONY: all build build-pure build-windows build-windows-vectorscan build-static build-wasm build-extension test test-race vet lint clean integration-test static-test build-burp install-burp clean-burp clean-extension check-vectorscan build-migrate-scores migrate-scores-dryrun migrate-scores-apply score-lint test-validators test-orcarouter record-fixtures scan-fixtures cli-docs
 
@@ -226,9 +227,9 @@ cli-docs:
 # Install titus binary to ~/.titus/ for Burp extension
 install:
 	@mkdir -p ~/.titus
-	cp dist/titus ~/.titus/titus
-	chmod +x ~/.titus/titus
-	@echo "Installed titus to ~/.titus/titus"
+	cp dist/titus $(GOBIN)/titus
+	chmod +x $(GOBIN)/titus
+	@echo "Installed titus to $(GOBIN)/titus"
 
 # Build Burp extension JAR (builds titus binary first)
 build-burp: build
