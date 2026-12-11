@@ -53,17 +53,17 @@ titus scan path/to/file.txt
 # Scan a directory for leaked credentials
 titus scan path/to/directory
 
-# Scan a public GitHub repository (no token needed)
-titus scan github.com/org/repo
+# Scan a public GitHub repository (no token needed; network access must be enabled)
+titus scan --online github.com/org/repo
 
 # Scan a public GitLab project (no token needed)
-titus scan gitlab.com/namespace/project
+titus scan --online gitlab.com/namespace/project
 
 # Scan remote files one at a time, deleting each temporary download after scanning
-titus scan --url https://example.com/config.txt --url https://example.com/archive.zip --extract all
+titus scan --online --url https://example.com/config.txt --url https://example.com/archive.zip --extract all
 
 # Read additional URLs from a file (one URL per line)
-titus scan --url-file urls.txt --extract all
+titus scan --online --url-file urls.txt --extract all
 
 # Scan git history for secrets in past commits
 titus scan --git path/to/repo
@@ -72,13 +72,35 @@ titus scan --git path/to/repo
 titus scan --git path/to/parent
 
 # Scan a Docker / OCI image (pulled from a registry — no docker daemon required)
-titus scan --docker alpine:latest
+titus scan --online --docker alpine:latest
 
 # Validate detected secrets against source APIs
-titus scan path/to/code --validate
+titus scan path/to/code --validate --online
 ```
 
 Results are written to a datastore (`titus.ds` by default) and printed to the console.
+
+### Network Access (offline by default)
+
+Titus makes no network connections unless you opt in with the global `--online` flag or the environment variable `TITUS_ONLINE=1` (`true`, `yes` and `on` also work). Without it, every feature that needs the network fails fast with an error such as:
+
+```
+network access is disabled: pass --online or set TITUS_ONLINE=1 to use --validate
+```
+
+Features that need network access:
+
+- `scan --validate` and `scan --score-scope` (live validation and dynamic scoring)
+- remote scan targets: GitHub/GitLab repositories, `s3://` buckets, Asana and Google Drive URLs, `--url`/`--url-file`, Docker images pulled from a registry, and the Docker registry listing and bulk scan flags
+- every `enum` subcommand (and the hidden pre-`enum` aliases such as `titus github`), and `analyze`
+- `validate` requests sent to `titus serve` (scan requests work offline)
+
+Everything else works offline: scanning files, directories and local git repositories (`scan --git` never fetches from a repository's remotes), Docker tarballs, OCI layouts and registry ZIPs, `report`, `explore`, `rules` and `serve` scan requests. As a safety net, the shared HTTP transport refuses to dial anything but loopback while offline, so a missed check still cannot connect, and git runs with every transport protocol disabled.
+
+```bash
+titus scan path/to/code --validate --online
+TITUS_ONLINE=1 titus enum github --org my-org
+```
 
 ### Subcommands
 
@@ -250,10 +272,10 @@ titus scan path/to/code --format json
 Pass `--validate` during a scan to check detected secrets against their source APIs:
 
 ```bash
-titus scan path/to/code --validate
+titus scan path/to/code --validate --online
 ```
 
-Validation runs concurrently (4 workers by default, configurable with `--validate-workers`) and marks each finding as confirmed, denied, or unknown.
+Validation needs network access ([`--online` or `TITUS_ONLINE=1`](#network-access-offline-by-default)). It runs concurrently (4 workers by default, configurable with `--validate-workers`) and marks each finding as confirmed, denied, or unknown.
 
 ### Filtering Detection Rules
 
@@ -334,8 +356,8 @@ Scores start from the rule's `base_score` and are adjusted by **modifiers** — 
 titus scan path/to/code
 
 # Score findings AND make live API calls to verify credential blast radius
-# (calls AWS STS/IAM and GitHub API for supported credential types)
-titus scan path/to/code --score-scope
+# (calls AWS STS/IAM and GitHub API for supported credential types; needs --online)
+titus scan path/to/code --score-scope --online
 
 # Override the accessibility context (default: private, no network requests)
 titus scan path/to/code --accessibility public   # no penalty for public repos
@@ -441,7 +463,7 @@ Then load `dist/titus-burp-1.0.0-all.jar` in Burp Suite under Extensions > Add.
    ```
 3. Load the JAR in Burp Suite under Extensions > Add
 
-The extension launches a `titus serve` process in the background and communicates over stdin/stdout using NDJSON. Detection rules are loaded once at startup.
+The extension launches a `titus serve` process in the background and communicates over stdin/stdout using NDJSON. Detection rules are loaded once at startup. Validation from the extension needs network access: start Burp with `TITUS_ONLINE=1` in its environment, otherwise `titus serve` answers validate requests with a "network access is disabled" error.
 
 ### Burp Extension Features
 

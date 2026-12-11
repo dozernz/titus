@@ -83,6 +83,11 @@ var sharepointAliasCmd = &cobra.Command{
 }
 
 func init() {
+	// Like enum, every alias talks to an online service.
+	for _, c := range []*cobra.Command{githubAliasCmd, gitlabAliasCmd, slackAliasCmd, notionAliasCmd, linearAliasCmd, confluenceAliasCmd, jiraAliasCmd, sharepointAliasCmd} {
+		c.Annotations = needsNetwork()
+	}
+
 	// github alias
 	registerEnumScanFlags(githubAliasCmd.Flags())
 	registerGitHubFlags(githubAliasCmd.Flags())

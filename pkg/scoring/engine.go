@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/praetorian-inc/titus/pkg/netpolicy"
 	"github.com/praetorian-inc/titus/pkg/types"
 )
 
@@ -104,12 +105,15 @@ func (e *Engine) Score(ctx context.Context, f *types.Finding, matches []*types.M
 		return ordered[i].yamlIdx < ordered[j].yamlIdx
 	})
 
+	// Dynamic modifiers call remote APIs: they also need network access
+	// (--online or TITUS_ONLINE=1).
+	dynamic := e.cfg.ScopeEnabled && netpolicy.Online()
 	current := score.Final
 	for _, im := range ordered {
 		m := im.mod
 
-		// Skip dynamic modifiers when scope is not enabled.
-		if m.IsDynamic() && !e.cfg.ScopeEnabled {
+		// Skip dynamic modifiers when scope is not enabled or offline.
+		if m.IsDynamic() && !dynamic {
 			continue
 		}
 

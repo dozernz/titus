@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/praetorian-inc/titus/pkg/enum"
+	"github.com/praetorian-inc/titus/pkg/netpolicy"
 	"github.com/praetorian-inc/titus/pkg/scanner"
 	"github.com/praetorian-inc/titus/pkg/types"
 	"github.com/praetorian-inc/titus/pkg/validator"
@@ -178,6 +179,12 @@ func (s *Server) handleScanBatch(payload json.RawMessage) {
 func (s *Server) handleValidate(ctx context.Context, payload json.RawMessage) {
 	var p ValidatePayload
 	if err := json.Unmarshal(payload, &p); err != nil {
+		s.sendError("validate", err.Error())
+		return
+	}
+
+	// Validation calls the secret's source API: offline unless opted in.
+	if err := netpolicy.Require("validate requests"); err != nil {
 		s.sendError("validate", err.Error())
 		return
 	}

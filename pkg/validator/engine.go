@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/praetorian-inc/titus/pkg/netpolicy"
 	"github.com/praetorian-inc/titus/pkg/types"
 )
 
@@ -87,6 +88,10 @@ func (e *Engine) ValidateMatch(ctx context.Context, match *types.Match) (*types.
 	// Check cache first
 	if cached := e.cache.Get(secret); cached != nil {
 		return cached, nil
+	}
+
+	if err := netpolicy.Require("validation"); err != nil {
+		return types.NewValidationResult(types.StatusUndetermined, 0, err.Error()), nil
 	}
 
 	// Find appropriate validator
@@ -183,6 +188,10 @@ func (e *Engine) ValidateAsync(ctx context.Context, match *types.Match) <-chan *
 
 // validateSync performs the actual validation.
 func (e *Engine) validateSync(ctx context.Context, match *types.Match, secret []byte) (*types.ValidationResult, error) {
+	// Every validator calls a remote API or database: offline unless opted in.
+	if err := netpolicy.Require("validation"); err != nil {
+		return types.NewValidationResult(types.StatusUndetermined, 0, err.Error()), nil
+	}
 	for _, v := range e.validators {
 		if v.CanValidate(match.RuleID) {
 			result, err := v.Validate(ctx, match)

@@ -20,6 +20,7 @@ import (
 	"github.com/praetorian-inc/titus/pkg/datastore"
 	"github.com/praetorian-inc/titus/pkg/enum"
 	"github.com/praetorian-inc/titus/pkg/matcher"
+	"github.com/praetorian-inc/titus/pkg/netpolicy"
 	"github.com/praetorian-inc/titus/pkg/rule"
 	"github.com/praetorian-inc/titus/pkg/scoring"
 	"github.com/praetorian-inc/titus/pkg/store"
@@ -232,6 +233,9 @@ func runScan(cmd *cobra.Command, args []string) error {
 	}
 	if isURLMode && len(urls) == 0 {
 		return fmt.Errorf("no URLs were provided")
+	}
+	if err := requireScanNetwork(args, isURLMode); err != nil {
+		return err
 	}
 	target := "urls"
 	if !isURLMode {
@@ -2511,4 +2515,69 @@ func scanURLInputs(explicit, files []string) ([]string, error) {
 		}
 	}
 	return urls, nil
+}
+
+// requireScanNetwork fails fast, before any work, when the scan needs the
+// network and the user has not opted in with --online or TITUS_ONLINE=1:
+// --validate, --score-scope, --url/--url-file, Docker registry pulls and
+// listings, and remote targets (GitHub/GitLab, S3, Asana, Google Drive).
+// Local directories, git repositories, Docker tarballs, OCI layouts and
+// registry ZIPs stay offline.
+func requireScanNetwork(args []string, isURLMode bool) error {
+	var feature string
+	target := ""
+	if len(args) > 0 {
+		target = args[0]
+	}
+	_, isDockerRef := enum.ParseDockerImageReference(target)
+	isDocker := isDockerRef || scanDocker || scanDockerAllTags || scanDockerAllImages || scanDockerScanAll
+	switch {
+	case scanValidate:
+		feature = "--validate"
+	case scanScopeEnabled:
+		feature = "--score-scope"
+	case isURLMode:
+		feature = "--url/--url-file"
+	case scanDockerListImages || scanDockerListTags || scanDockerListAll:
+		feature = "Docker registry listing"
+	case scanDockerAllTags || scanDockerAllImages:
+		feature = "Docker registry scanning"
+	case isDocker:
+		for _, a := range args {
+			if image, ok := enum.ParseDockerImageReference(a); ok {
+				a = image
+			}
+			if !localDockerSource(a) {
+				feature = "Docker registry images (" + types.SanitizeDisplay(strings.TrimSpace(a)) + ")"
+				break
+			}
+		}
+	default:
+		if _, ok := parseRepoURL(target); ok {
+			feature = "remote repository targets"
+		} else if _, _, ok := enum.ParseS3URL(target); ok {
+			feature = "S3 targets"
+		} else if _, _, ok := enum.ParseAsanaURL(target); ok {
+			feature = "Asana targets"
+		} else if _, _, ok := enum.ParseGDriveURL(target); ok {
+			feature = "Google Drive targets"
+		}
+	}
+	if feature == "" {
+		return nil
+	}
+	return netpolicy.Require(feature)
+}
+
+// localDockerSource reports whether a Docker target is read from disk (a
+// docker-save tarball, an OCI layout directory or a registry ZIP), the same
+// test DockerImageEnumerator.openImage applies before it falls back to a
+// registry pull.
+func localDockerSource(image string) bool {
+	image = strings.TrimSpace(image)
+	if enum.IsLocalDockerRegistryZIP(image) {
+		return true
+	}
+	_, err := os.Stat(image)
+	return err == nil
 }

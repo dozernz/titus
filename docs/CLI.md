@@ -3,7 +3,7 @@
 # titus CLI reference
 
 Every command, alias and flag below is derived from the cobra command tree, not from prose.
-Schema version 1, surface hash `sha256:7af8981eb421f3e319acf209aa364ec5022e2574dba1389b798edd55a32b4fe8`.
+Schema version 1, surface hash `sha256:a4a7c8ce68bde34bfe2d1d57ca993fb7be9ee7a8cfb6067cf4284a5c3d2c21b7`.
 
 Regenerate with `make cli-docs` after adding, removing or renaming a command or a flag.
 
@@ -63,6 +63,7 @@ Titus - Go port of NoseyParker secrets scanner
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -89,6 +90,7 @@ Analyze a credential on demand — detect type, validate, score, and enumerate r
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -120,6 +122,7 @@ Analyze a credential on demand — detect type, validate, score, and enumerate r
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -147,6 +150,7 @@ Enumerate remote services for secrets
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -173,6 +177,7 @@ Scan a Confluence instance for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -203,6 +208,7 @@ Scan Discord servers for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -239,6 +245,7 @@ Scan Google Drive for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -275,6 +282,7 @@ Scan GitHub repositories for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -316,6 +324,7 @@ Scan GitHub repository or organization
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -346,6 +355,7 @@ Scan GitLab projects
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -386,6 +396,7 @@ Scan GitLab project or group
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -413,6 +424,7 @@ Scan a Jira instance for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -440,6 +452,7 @@ Scan a Linear workspace for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -471,6 +484,7 @@ Scan Microsoft 365 services for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -499,6 +513,7 @@ Scan SharePoint sites for secrets
 | `--client-id` |  | string | `1950a258-227b-4e31-a9cf-717495945fc2` | Azure AD application (client) ID for device code auth |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--refresh-token` |  | string |  | Microsoft refresh token (or SHAREPOINT_REFRESH_TOKEN env) |
@@ -533,6 +548,7 @@ Scan a Notion workspace for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -566,6 +582,7 @@ Scan a ServiceNow instance for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -596,6 +613,7 @@ Scan a Slack workspace for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -626,6 +644,7 @@ Scan Trello boards for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -656,6 +675,7 @@ Scan a Zendesk instance for secrets
 | --- | --- | --- | --- | --- |
 | `--format` |  | string | `human` | Output format: json, human |
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
@@ -681,6 +701,7 @@ Interactively explore scan results
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -717,6 +738,7 @@ Interactively explore scan results
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -753,6 +775,7 @@ Interactively explore scan results
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -788,6 +811,7 @@ Interactively explore scan results
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -823,6 +847,7 @@ Interactively explore scan results
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -855,6 +880,7 @@ Interactively explore scan results
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -882,6 +908,7 @@ Interactively explore scan results
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -913,6 +940,7 @@ Interactively explore scan results
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -939,6 +967,7 @@ Generate a report from scan results
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -961,6 +990,7 @@ List the values that select the reported findings
 | --- | --- | --- | --- | --- |
 | `--color` |  | string | `auto` | Color output: auto, always, never |
 | `--datastore` |  | string | `titus.ds` | Path to datastore directory or file |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--show-rejected` |  | bool | `false` | Include findings marked as rejected via the explore command (hidden by default) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
@@ -979,6 +1009,7 @@ List every recorded source, including sources with no findings
 | `--color` |  | string | `auto` | Color output: auto, always, never |
 | `--datastore` |  | string | `titus.ds` | Path to datastore directory or file |
 | `--format` |  | string | `human` | Output format: human, json |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--show-rejected` |  | bool | `false` | Include findings marked as rejected via the explore command (hidden by default) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
@@ -1005,6 +1036,7 @@ Show a summary of findings by rule type
 | --- | --- | --- | --- | --- |
 | `--color` |  | string | `auto` | Color output: auto, always, never |
 | `--datastore` |  | string | `titus.ds` | Path to datastore directory or file |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--show-rejected` |  | bool | `false` | Include findings marked as rejected via the explore command (hidden by default) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
@@ -1021,6 +1053,7 @@ Manage detection rules
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -1045,6 +1078,7 @@ List available rules
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -1107,6 +1141,7 @@ Scan a target for secrets
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -1131,6 +1166,7 @@ Run as streaming server for Burp extension integration
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -1162,6 +1198,7 @@ Run as streaming server for Burp extension integration
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -1192,6 +1229,7 @@ Run as streaming server for Burp extension integration
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |
 
@@ -1206,5 +1244,6 @@ Show version information
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--verbose` | `-v` | bool | `false` | Verbose output |

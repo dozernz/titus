@@ -25,6 +25,8 @@ var (
 var enumCmd = &cobra.Command{
 	Use:   "enum",
 	Short: "Enumerate remote services for secrets",
+	// Every enum subcommand talks to an online service.
+	Annotations: needsNetwork(),
 	Long: `Enumerate remote services (GitHub, GitLab, Slack, Notion, Linear, Confluence, Jira, Microsoft 365, ServiceNow, Zendesk, Trello, Discord)
 for secrets using detection rules.`,
 }

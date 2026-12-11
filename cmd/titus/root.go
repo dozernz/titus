@@ -1,33 +1,63 @@
 package main
 
 import (
+	"net/http"
 	"strings"
 
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/spf13/cobra"
 
+	"github.com/praetorian-inc/titus/pkg/netpolicy"
 	"github.com/praetorian-inc/titus/pkg/types"
 )
 
 var (
 	verbose bool
 	quiet   bool
+	online  bool
 )
+
+// networkAnnotation marks a command whose every run needs the network (enum,
+// analyze and the hidden enum aliases). Its subcommands inherit the mark.
+const networkAnnotation = "titus.network"
+
+func needsNetwork() map[string]string { return map[string]string{networkAnnotation: "required"} }
 
 var rootCmd = &cobra.Command{
 	Use:   "titus",
 	Short: "Titus - Go port of NoseyParker secrets scanner",
 	Long: `Titus is a fast secrets scanner that finds credentials in code, files, and git history.
 It uses regex-based detection rules to identify sensitive data like API keys, passwords, and tokens.`,
-	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		netpolicy.SetOnline(online)
+		for c := cmd; c != nil; c = c.Parent() {
+			if c.Annotations[networkAnnotation] != "" {
+				if err := netpolicy.Require(cmd.CommandPath()); err != nil {
+					return err
+				}
+				break
+			}
+		}
 		if !quiet {
 			printBanner()
 		}
+		return nil
 	},
 }
 
 func init() {
+	// Defence in depth behind the Require checks: the shared HTTP transports
+	// refuse to dial (except loopback) while offline. ggcr's registry
+	// transport does not share http.DefaultTransport's dialer, so it is
+	// guarded separately.
+	netpolicy.GuardDefaultTransport()
+	if t, ok := remote.DefaultTransport.(*http.Transport); ok {
+		netpolicy.GuardTransport(t)
+	}
+
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "Verbose output")
 	rootCmd.PersistentFlags().BoolVarP(&quiet, "quiet", "q", false, "Quiet mode (errors only)")
+	rootCmd.PersistentFlags().BoolVar(&online, "online", false, "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default")
 
 	// Add subcommands
 	rootCmd.AddCommand(analyzeCmd)

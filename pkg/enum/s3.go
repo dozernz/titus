@@ -11,6 +11,7 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/praetorian-inc/titus/pkg/netpolicy"
 	"github.com/praetorian-inc/titus/pkg/types"
 )
 
@@ -33,6 +34,10 @@ func NewS3Enumerator(bucket, prefix string, config Config) *S3Enumerator {
 
 // Enumerate lists objects in the S3 bucket and yields their content.
 func (e *S3Enumerator) Enumerate(ctx context.Context, callback func(content []byte, blobID types.BlobID, prov types.Provenance) error) error {
+	// The AWS SDK has its own HTTP transport, so check the policy here.
+	if err := netpolicy.Require("S3 targets"); err != nil {
+		return err
+	}
 	// Initialize AWS SDK client
 	cfg, err := awsconfig.LoadDefaultConfig(ctx)
 	if err != nil {

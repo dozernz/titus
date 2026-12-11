@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/praetorian-inc/titus/pkg/netpolicy"
 	"github.com/praetorian-inc/titus/pkg/repoid"
 )
 
@@ -24,6 +25,9 @@ func (c *CloneCache) GetOrClone(repoURL string) (string, error) {
 	if isLocalPath(repoURL) {
 		// For local paths, return as-is (no caching)
 		return repoURL, nil
+	}
+	if err := netpolicy.Require("remote repository clones"); err != nil {
+		return "", err
 	}
 
 	// For remote URLs, use cache
@@ -62,6 +66,9 @@ func (c *CloneCache) Update(repoURL string) error {
 	// Local paths don't need updating
 	if isLocalPath(repoURL) {
 		return nil
+	}
+	if err := netpolicy.Require("remote repository fetches"); err != nil {
+		return err
 	}
 
 	// Get cache path

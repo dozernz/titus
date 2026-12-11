@@ -22,6 +22,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/praetorian-inc/titus/pkg/netpolicy"
 	"github.com/praetorian-inc/titus/pkg/types"
 )
 
@@ -289,6 +290,9 @@ func dockerNameOptions(tls *bool) []name.Option {
 }
 
 func newDockerPuller(registry name.Registry, tls *bool) (*remote.Puller, error) {
+	if err := netpolicy.Require("Docker registry access"); err != nil {
+		return nil, err
+	}
 	opts := []remote.Option{
 		remote.WithAuthFromKeychain(authn.DefaultKeychain),
 		remote.WithUserAgent(userAgent()),

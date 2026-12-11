@@ -38,6 +38,8 @@ prints a rich analysis report.
 
 Provide the credential via --token, --file, or stdin.`,
 	RunE: runAnalyze,
+	// analyze always validates and runs dynamic scoring.
+	Annotations: needsNetwork(),
 }
 
 func init() {

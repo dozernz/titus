@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
+
+	"github.com/praetorian-inc/titus/pkg/netpolicy"
 )
 
 func isDockerHub(host string) bool {
@@ -23,6 +25,9 @@ func isDockerHub(host string) bool {
 }
 
 func dockerHubEntries(ctx context.Context, namespace, repository string) ([]DockerTag, error) {
+	if err := netpolicy.Require("Docker Hub listing"); err != nil {
+		return nil, err
+	}
 	endpoint := &url.URL{
 		Scheme:   "https",
 		Host:     "hub.docker.com",

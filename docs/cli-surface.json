@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:7af8981eb421f3e319acf209aa364ec5022e2574dba1389b798edd55a32b4fe8",
+  "surfaceHash": "sha256:a4a7c8ce68bde34bfe2d1d57ca993fb7be9ee7a8cfb6067cf4284a5c3d2c21b7",
   "commands": [
     {
       "path": "titus",
@@ -8,6 +8,12 @@
       "short": "Titus - Go port of NoseyParker secrets scanner",
       "runnable": false,
       "flags": [
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default"
+        },
         {
           "name": "quiet",
           "shorthand": "q",
@@ -40,6 +46,13 @@
           "type": "string",
           "default": "human",
           "usage": "Output format: human, json"
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
         },
         {
           "name": "quiet",
@@ -111,6 +124,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Include noisy rules that may produce more false positives"
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
         },
         {
           "name": "output",
@@ -197,6 +217,13 @@
           "usage": "Include noisy rules that may produce more false positives"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -264,6 +291,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Include noisy rules that may produce more false positives",
+          "inherited": true
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
           "inherited": true
         },
         {
@@ -365,6 +399,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Include noisy rules that may produce more false positives",
+          "inherited": true
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
           "inherited": true
         },
         {
@@ -482,6 +523,13 @@
           "usage": "Maximum file size to scan in bytes (0 = unlimited)"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -590,6 +638,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Fetch files via API instead of cloning (requires token, no git history)"
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
         },
         {
           "name": "org",
@@ -715,6 +770,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Fetch files via API instead of cloning (requires token, no git history)"
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
         },
         {
           "name": "org",
@@ -844,6 +906,13 @@
           "usage": "Fetch files via API instead of cloning (requires token, no git history)"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -963,6 +1032,13 @@
           "usage": "Fetch files via API instead of cloning (requires token, no git history)"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -1067,6 +1143,13 @@
           "inherited": true
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -1158,6 +1241,13 @@
           "inherited": true
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -1236,6 +1326,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Include noisy rules that may produce more false positives",
+          "inherited": true
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
           "inherited": true
         },
         {
@@ -1329,6 +1426,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Include noisy rules that may produce more false positives",
+          "inherited": true
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
           "inherited": true
         },
         {
@@ -1429,6 +1533,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Include noisy rules that may produce more false positives",
+          "inherited": true
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
           "inherited": true
         },
         {
@@ -1538,6 +1649,13 @@
           "usage": "ServiceNow OAuth2 bearer token (or SERVICENOW_OAUTH_TOKEN env)"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -1639,6 +1757,13 @@
           "inherited": true
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -1730,6 +1855,13 @@
           "inherited": true
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -1816,6 +1948,13 @@
           "inherited": true
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -1894,6 +2033,13 @@
           "usage": "Path to datastore directory or file"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "quiet",
           "shorthand": "q",
           "type": "bool",
@@ -1948,6 +2094,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Fetch files via API instead of cloning (requires token, no git history)"
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
         },
         {
           "name": "org",
@@ -2070,6 +2223,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Fetch files via API instead of cloning (requires token, no git history)"
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
         },
         {
           "name": "org",
@@ -2199,6 +2359,13 @@
           "usage": "Fetch files via API instead of cloning (requires token, no git history)"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -2315,6 +2482,13 @@
           "usage": "Fetch files via API instead of cloning (requires token, no git history)"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -2419,6 +2593,13 @@
           "usage": "Include noisy rules that may produce more false positives"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -2505,6 +2686,13 @@
           "usage": "Include noisy rules that may produce more false positives"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -2579,6 +2767,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Include noisy rules that may produce more false positives"
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
         },
         {
           "name": "output",
@@ -2676,6 +2871,13 @@
           "usage": "Only locations under this namespace, matched by whole path segments (repeatable)"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "path",
           "type": "stringArray",
           "default": "[]",
@@ -2738,6 +2940,13 @@
           "usage": "Output format: human, json"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "quiet",
           "shorthand": "q",
           "type": "bool",
@@ -2787,6 +2996,13 @@
           "type": "string",
           "default": "human",
           "usage": "Output format: human, json",
+          "inherited": true
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
           "inherited": true
         },
         {
@@ -2847,6 +3063,13 @@
           "usage": "Only locations under this namespace, matched by whole path segments (repeatable)"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "path",
           "type": "stringArray",
           "default": "[]",
@@ -2889,6 +3112,13 @@
       "short": "Manage detection rules",
       "runnable": false,
       "flags": [
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
         {
           "name": "quiet",
           "shorthand": "q",
@@ -2934,6 +3164,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Include rules marked noisy: true (off by default; high false-positive rate)"
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
         },
         {
           "name": "quiet",
@@ -3125,6 +3362,13 @@
           "usage": "Maximum file size to scan (bytes)"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.ds",
@@ -3248,6 +3492,13 @@
           "usage": "Enable rules marked noisy: true (high false-positive rate)"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "quiet",
           "shorthand": "q",
           "type": "bool",
@@ -3311,6 +3562,13 @@
           "type": "bool",
           "default": "false",
           "usage": "Include noisy rules that may produce more false positives"
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
         },
         {
           "name": "output",
@@ -3409,6 +3667,13 @@
           "usage": "Include noisy rules that may produce more false positives"
         },
         {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
           "name": "output",
           "type": "string",
           "default": "titus.db",
@@ -3470,6 +3735,13 @@
       "short": "Show version information",
       "runnable": true,
       "flags": [
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
         {
           "name": "quiet",
           "shorthand": "q",

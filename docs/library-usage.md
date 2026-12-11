@@ -72,9 +72,10 @@ matches, err := scanner.ScanFile("/path/to/config.json")
 
 ### With Secret Validation
 
-Enable validation to check if detected secrets are still active:
+Enable validation to check if detected secrets are still active. Titus is offline by default, so validation also needs network access: set `TITUS_ONLINE=1` in the environment or call `netpolicy.SetOnline(true)` (package `github.com/praetorian-inc/titus/pkg/netpolicy`). Otherwise every result is `undetermined` with a "network access is disabled" message.
 
 ```go
+netpolicy.SetOnline(true)
 scanner, err := titus.NewScanner(titus.WithValidation())
 if err != nil {
     log.Fatal(err)

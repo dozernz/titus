@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/praetorian-inc/titus/pkg/netpolicy"
 	"github.com/praetorian-inc/titus/pkg/repoid"
 	"github.com/praetorian-inc/titus/pkg/types"
 )
@@ -134,6 +135,12 @@ func cloneIdentity(repo RepoInfo) (host, id string, remote bool) {
 
 func (e *CloneEnumerator) cloneAndScan(ctx context.Context, repo RepoInfo, callback func(content []byte, blobID types.BlobID, prov types.Provenance) error) error {
 	host, id, remote := cloneIdentity(repo)
+	if remote {
+		// git clone has its own transport: check the policy before it runs.
+		if err := netpolicy.Require("remote repository clones"); err != nil {
+			return err
+		}
+	}
 
 	tmpDir, err := os.MkdirTemp("", "titus-clone-*")
 	if err != nil {
