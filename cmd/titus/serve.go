@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 
+	"github.com/praetorian-inc/titus/pkg/enum"
 	"github.com/praetorian-inc/titus/pkg/scanner"
 	"github.com/praetorian-inc/titus/pkg/serve"
 	"github.com/praetorian-inc/titus/pkg/validator"
@@ -19,9 +21,15 @@ var serveCmd = &cobra.Command{
 	Long: `Run Titus as a long-lived streaming server that accepts scan requests
 via stdin and outputs findings via stdout using NDJSON format.
 
-This mode is designed for integration with the Burp Suite extension.
-The process loads rules once at startup and processes requests until
-stdin closes or SIGTERM is received.`,
+This mode is designed for integration with the Burp Suite extension and
+other tools. The process loads rules once at startup and processes requests
+until stdin closes, a close request arrives, or SIGTERM is received.
+
+Requests that carry an "id" run concurrently (up to --workers) and their
+responses echo it; requests without one are handled in order. scan_path
+requests with an id scan a local file, directory or (with "git":true) git
+repository using the extraction, ignore and size flags below. See the serve
+protocol section of the README.`,
 	RunE: runServe,
 }
 
@@ -31,7 +39,28 @@ var (
 	serveRulesExclude string
 	serveRuleset      string
 	serveIncludeNoisy bool
+	serveWorkers      int
+
+	serveMaxFileSize     int64
+	serveExtract         extensionsValue = "all"
+	serveBinaryScan      bool
+	serveExtractMaxSize  string
+	serveExtractMaxTotal string
+	serveExtractMaxDepth int
+	serveIgnoreFile      string
 )
+
+// serveEnumFlags are serve's file and extraction flags (shared with scan),
+// used by scan_path requests.
+var serveEnumFlags = enumFlags{
+	maxFileSize: &serveMaxFileSize,
+	extract:     &serveExtract,
+	binary:      &serveBinaryScan,
+	maxSize:     &serveExtractMaxSize,
+	maxTotal:    &serveExtractMaxTotal,
+	maxDepth:    &serveExtractMaxDepth,
+	ignore:      &serveIgnoreFile,
+}
 
 func init() {
 	serveCmd.Flags().StringVar(&serveRulesPath, "rules", "", "Path to custom rules file or directory")
@@ -39,10 +68,18 @@ func init() {
 	serveCmd.Flags().StringVar(&serveRulesExclude, "rules-exclude", "", "Exclude rules matching regex pattern (comma-separated)")
 	serveCmd.Flags().StringVar(&serveRuleset, "ruleset", "all", "Ruleset to use: default, np.assets, np.hashes, all (all = no filtering)")
 	serveCmd.Flags().BoolVar(&serveIncludeNoisy, "include-noisy", true, "Enable rules marked noisy: true (high false-positive rate)")
+	serveCmd.Flags().IntVar(&serveWorkers, "workers", runtime.NumCPU(), "Number of requests with an id processed concurrently, and of parallel scan workers")
+	serveCmd.Flags().Lookup("workers").DefValue = "NumCPU"
+	serveEnumFlags.register(serveCmd.Flags())
 	rootCmd.AddCommand(serveCmd)
 }
 
 func runServe(cmd *cobra.Command, args []string) error {
+	pathConfig, err := serveEnumFlags.config("", enum.DefaultExtractionLimits().SQLiteRowLimit, serveWorkers)
+	if err != nil {
+		return err
+	}
+
 	rules, err := loadRules(serveRulesPath, serveRulesInclude, serveRulesExclude, serveRuleset, serveIncludeNoisy)
 	if err != nil {
 		return fmt.Errorf("loading rules: %w", err)
@@ -70,6 +107,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	// Create and run server
 	srv := serve.NewServer(core, cmd.InOrStdin(), cmd.OutOrStdout())
+	srv.SetOptions(serve.Options{Workers: serveWorkers, PathConfig: pathConfig})
 	srv.SetValidator(initServeValidators())
 	return srv.Run(ctx)
 }

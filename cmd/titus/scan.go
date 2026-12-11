@@ -55,6 +55,7 @@ var (
 	scanGit                 bool
 	scanURLs                []string
 	scanURLFiles            []string
+	scanURLWorkers          int
 	scanDocker              bool
 	scanDockerSSL           bool
 	scanDockerAllTags       bool
@@ -113,8 +114,9 @@ func init() {
 	scanCmd.Flags().StringVar(&scanRuleset, "ruleset", "default", "Ruleset to use: default, np.assets, np.hashes, all (all = no filtering)")
 	scanCmd.Flags().StringVar(&scanOutputPath, "output", "titus.ds", "Output datastore path (:memory: for in-memory, :auto: to derive from target name)")
 	scanCmd.Flags().StringVar(&scanOutputFormat, "format", "human", "Output format: json, sarif, human")
-	scanCmd.Flags().StringArrayVar(&scanURLs, "url", nil, "Download and scan a URL (repeatable; sequential)")
+	scanCmd.Flags().StringArrayVar(&scanURLs, "url", nil, "Download and scan a URL (repeatable; downloaded in parallel, see --url-workers)")
 	scanCmd.Flags().StringArrayVar(&scanURLFiles, "url-file", nil, "Read URLs from a file, one per line (repeatable)")
+	scanCmd.Flags().IntVar(&scanURLWorkers, "url-workers", 4, "Number of parallel URL downloads for --url/--url-file (results are scanned in URL order)")
 	scanCmd.Flags().BoolVar(&scanGit, "git", false, "Recursively discover local git repositories and scan their history and working trees")
 	scanCmd.Flags().BoolVar(&scanDocker, "docker", false, "Scan a Docker image reference, tarball, OCI layout, or registry ZIP")
 	scanCmd.Flags().BoolVar(&scanDockerSSL, "docker-ssl", true, "Force HTTPS when true or plain HTTP when false (automatic if omitted)")
@@ -125,24 +127,18 @@ func init() {
 	scanCmd.Flags().BoolVar(&scanDockerAllImages, "docker-all-images", false, "Scan the newest tag of every repository at a Docker registry host or Docker Hub namespace")
 	scanCmd.Flags().BoolVar(&scanDockerScanAll, "docker-scan-all", false, "Scan every tag of every repository at a Docker registry host, Docker Hub namespace, or registry ZIP")
 	scanCmd.MarkFlagsMutuallyExclusive("docker-all-tags", "docker-list-images", "docker-list-tags", "docker-list-all", "docker-all-images", "docker-scan-all")
-	scanCmd.Flags().Int64Var(&scanMaxFileSize, "max-file-size", 10*1024*1024, "Maximum file size to scan (bytes)")
+	scanEnumFlags.register(scanCmd.Flags())
 	scanCmd.Flags().IntVar(&scanContextLines, "context-lines", 3, "Lines of context before/after matches (0 to disable)")
 	scanCmd.Flags().BoolVar(&scanIncremental, "incremental", false, "Skip already-scanned blobs")
 	scanCmd.Flags().BoolVar(&scanValidate, "validate", false, "validate detected secrets against their source APIs")
 	scanCmd.Flags().IntVar(&scanValidateWorkers, "validate-workers", 4, "number of concurrent validation workers")
 	scanCmd.Flags().BoolVar(&scanStoreBlobs, "store-blobs", false, "Store file contents in blobs/ directory")
-	scanCmd.Flags().Var(&scanExtractArchivesFlag, "extract", "Extract text from binary files (extensions: xlsx,docx,pdf,zip or 'all')")
-	scanCmd.Flags().BoolVar(&scanExperimentalBinary, "experimental-binary-scan", false, "Extract printable strings from compiled binaries and decode UTF-16 inside extracted archives")
-	scanCmd.Flags().StringVar(&extractMaxSize, "extract-max-size", "10MB", "Max uncompressed size per extracted file")
-	scanCmd.Flags().StringVar(&extractMaxTotal, "extract-max-total", "100MB", "Max total bytes to extract from one archive")
-	scanCmd.Flags().IntVar(&extractMaxDepth, "extract-max-depth", 5, "Max nested archive depth")
 	scanCmd.Flags().IntVar(&scanSQLiteRowLimit, "sqlite-row-limit", 1000, "Max rows per table for SQLite extraction (0 for unlimited)")
 	scanCmd.Flags().IntVar(&scanWorkers, "workers", runtime.NumCPU(), "Number of parallel scan workers")
 	// The runtime default is one worker per CPU, but the *documented* default must be
 	// machine-independent or the CLI-surface golden drifts with the generating host.
 	scanCmd.Flags().Lookup("workers").DefValue = "NumCPU"
 	scanCmd.Flags().IntVar(&scanReaders, "readers", 0, "Number of parallel file readers (0 = NumCPU)")
-	scanCmd.Flags().StringVar(&scanIgnoreFile, "ignore", "", "Path to gitignore-style ignore file (replaces built-in defaults; use /dev/null to disable)")
 	scanCmd.Flags().BoolVar(&scanIncludeNoisy, "include-noisy", false, "Enable rules marked noisy: true (off by default; high false-positive rate)")
 	scanCmd.Flags().StringVar(&scanAccessibility, "accessibility", "private",
 		`code accessibility: "public" (no penalty), "private" (-25 to all scores),`+"\n"+
@@ -384,7 +380,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 		if configErr != nil {
 			return configErr
 		}
-		enumerator = &enum.URLEnumerator{URLs: urls, Config: config}
+		enumerator = &enum.URLEnumerator{URLs: urls, Config: config, Workers: scanURLWorkers}
 	case scanDockerAllTags || scanDockerAllImages || (scanDockerScanAll && len(registryZIPs) == 0):
 		config, configErr := enumConfigForTarget(dockerImage)
 		if configErr != nil {
@@ -900,39 +896,19 @@ func parseSize(sizeStr string) (int64, error) {
 	return val * multiplier, nil
 }
 
+// scanEnumFlags are scan's shared file and extraction flags.
+var scanEnumFlags = enumFlags{
+	maxFileSize: &scanMaxFileSize,
+	extract:     &scanExtractArchivesFlag,
+	binary:      &scanExperimentalBinary,
+	maxSize:     &extractMaxSize,
+	maxTotal:    &extractMaxTotal,
+	maxDepth:    &extractMaxDepth,
+	ignore:      &scanIgnoreFile,
+}
+
 func enumConfigForTarget(target string) (enum.Config, error) {
-	// Parse extraction limits
-	limits := enum.DefaultExtractionLimits()
-	limits.ExperimentalBinaryScan = scanExperimentalBinary
-
-	if extractMaxSize != "" {
-		size, err := parseSize(extractMaxSize)
-		if err != nil {
-			return enum.Config{}, fmt.Errorf("parsing extract-max-size: %w", err)
-		}
-		limits.MaxSize = size
-	}
-
-	if extractMaxTotal != "" {
-		size, err := parseSize(extractMaxTotal)
-		if err != nil {
-			return enum.Config{}, fmt.Errorf("parsing extract-max-total: %w", err)
-		}
-		limits.MaxTotal = size
-	}
-
-	limits.MaxDepth = extractMaxDepth
-	limits.SQLiteRowLimit = scanSQLiteRowLimit
-
-	return enum.Config{
-		Root:            target,
-		MaxFileSize:     scanMaxFileSize,
-		FollowSymlinks:  false,
-		ExtractArchives: string(scanExtractArchivesFlag),
-		ExtractLimits:   limits,
-		IgnoreFile:      scanIgnoreFile,
-		NumReaders:      scanReaders,
-	}, nil
+	return scanEnumFlags.config(target, scanSQLiteRowLimit, scanReaders)
 }
 
 func createEnumerator(target string, useGit bool) (enum.Enumerator, error) {

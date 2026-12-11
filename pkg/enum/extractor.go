@@ -24,6 +24,18 @@ import (
 type ExtractedContent struct {
 	Name    string // path within the archive (e.g., "xl/sharedStrings.xml")
 	Content []byte // extracted text content
+	// Members lists the path at each archive level when the entry comes from
+	// a nested archive (Name joins them with ":"), for example
+	// ["inner/a.tar.gz", "etc/app.env"]. Nil when Name is the only level.
+	Members []string
+}
+
+// Levels returns the entry's path at each archive level, outermost first.
+func (c ExtractedContent) Levels() []string {
+	if len(c.Members) > 0 {
+		return c.Members
+	}
+	return []string{c.Name}
 }
 
 // Extractor extracts text from binary files.
@@ -77,6 +89,10 @@ func extractWithState(path string, content []byte, state *extractState) (result 
 	if state.limits.ExperimentalBinaryScan && isCompiledBinary(ext, content) {
 		return extractBinaryStrings(content, state), nil
 	}
+	// A missing or unknown extension: recognise archives by magic bytes.
+	if sniffed := archiveExt(ext, content); sniffed != "" {
+		ext = sniffed
+	}
 
 	switch ext {
 	case ".xlsx":
@@ -107,6 +123,8 @@ func extractWithState(path string, content []byte, state *extractState) (result 
 		return extractSQLite(content, state)
 	case ".7z":
 		return extract7z(content, state)
+	case ".bz2", ".xz":
+		return extractCompressed(path, ext, content, state)
 	default:
 		return nil, fmt.Errorf("unsupported file type: %s", ext)
 	}
@@ -409,7 +427,7 @@ func extractTar(content []byte, isGzipped bool, state *extractState) ([]Extracte
 
 		// Check if it's a nested extractable file
 		ext := getExtension(header.Name)
-		if isExtractable(ext) || (state.limits.ExperimentalBinaryScan && isCompiledBinary(ext, data)) {
+		if nestedExtractable(ext, data, state.limits) {
 			// Recurse with incremented depth
 			nestedState := &extractState{
 				depth:  state.depth + 1,
@@ -418,12 +436,7 @@ func extractTar(content []byte, isGzipped bool, state *extractState) ([]Extracte
 			}
 			nested, err := extractWithState(header.Name, data, nestedState)
 			if err == nil {
-				for _, n := range nested {
-					results = append(results, ExtractedContent{
-						Name:    header.Name + ":" + n.Name,
-						Content: n.Content,
-					})
-				}
+				results = append(results, nestedResults(header.Name, nested)...)
 			}
 			state.total = nestedState.total
 			continue
@@ -474,7 +487,7 @@ func extractGZ(content []byte, state *extractState) ([]ExtractedContent, error) 
 
 	// Check for nested extractable files
 	ext := getExtension(name)
-	if isExtractable(ext) || (state.limits.ExperimentalBinaryScan && isCompiledBinary(ext, data)) {
+	if nestedExtractable(ext, data, state.limits) {
 		nestedState := &extractState{
 			depth:  state.depth + 1,
 			total:  state.total,
@@ -482,15 +495,8 @@ func extractGZ(content []byte, state *extractState) ([]ExtractedContent, error) 
 		}
 		nested, err := extractWithState(name, data, nestedState)
 		if err == nil {
-			var results []ExtractedContent
-			for _, n := range nested {
-				results = append(results, ExtractedContent{
-					Name:    name + ":" + n.Name,
-					Content: n.Content,
-				})
-			}
 			state.total = nestedState.total
-			return results, nil
+			return nestedResults(name, nested), nil
 		}
 	}
 
@@ -590,7 +596,7 @@ func extractZIPWithState(content []byte, state *extractState) ([]ExtractedConten
 
 		// Check if it's a nested extractable file
 		ext := getExtension(file.Name)
-		if isExtractable(ext) || (state.limits.ExperimentalBinaryScan && isCompiledBinary(ext, data)) {
+		if nestedExtractable(ext, data, state.limits) {
 			// Recurse with incremented depth
 			nestedState := &extractState{
 				depth:  state.depth + 1,
@@ -599,12 +605,7 @@ func extractZIPWithState(content []byte, state *extractState) ([]ExtractedConten
 			}
 			nested, err := extractWithState(file.Name, data, nestedState)
 			if err == nil {
-				for _, n := range nested {
-					results = append(results, ExtractedContent{
-						Name:    file.Name + ":" + n.Name,
-						Content: n.Content,
-					})
-				}
+				results = append(results, nestedResults(file.Name, nested)...)
 			}
 			state.total = nestedState.total
 			continue
@@ -628,7 +629,7 @@ func extractZIPWithState(content []byte, state *extractState) ([]ExtractedConten
 // isExtractable checks if a file extension is extractable.
 func isExtractable(ext string) bool {
 	switch ext {
-	case ".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".xpi", ".crx", ".nupkg", ".snupkg", ".gz", ".xlsx", ".docx", ".pptx", ".pdf", ".tar", ".tar.gz", ".tgz", ".ipynb", ".odt", ".ods", ".odp", ".eml", ".rtf", ".sqlite", ".db", ".7z":
+	case ".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".xpi", ".crx", ".nupkg", ".snupkg", ".gz", ".xlsx", ".docx", ".pptx", ".pdf", ".tar", ".tar.gz", ".tgz", ".ipynb", ".odt", ".ods", ".odp", ".eml", ".rtf", ".sqlite", ".db", ".7z", ".bz2", ".xz":
 		return true
 	}
 	return false
@@ -842,16 +843,11 @@ func extract7z(content []byte, state *extractState) ([]ExtractedContent, error) 
 
 		// Check for nested extractable files
 		ext := getExtension(file.Name)
-		if isExtractable(ext) || (state.limits.ExperimentalBinaryScan && isCompiledBinary(ext, data)) {
+		if nestedExtractable(ext, data, state.limits) {
 			state.depth++
 			if state.depth <= state.limits.MaxDepth {
 				nested, _ := extractWithState(file.Name, data, state)
-				for _, n := range nested {
-					results = append(results, ExtractedContent{
-						Name:    file.Name + ":" + n.Name,
-						Content: n.Content,
-					})
-				}
+				results = append(results, nestedResults(file.Name, nested)...)
 			}
 			state.depth--
 			continue

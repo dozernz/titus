@@ -3,7 +3,7 @@
 # titus CLI reference
 
 Every command, alias and flag below is derived from the cobra command tree, not from prose.
-Schema version 1, surface hash `sha256:a4a7c8ce68bde34bfe2d1d57ca993fb7be9ee7a8cfb6067cf4284a5c3d2c21b7`.
+Schema version 1, surface hash `sha256:246037eacc619fd8be2294e030e19a5698ba404bccb1149ea38aab4dfd8d3cc8`.
 
 Regenerate with `make cli-docs` after adding, removing or renaming a command or a flag.
 
@@ -1131,8 +1131,9 @@ Scan a target for secrets
 | `--score-timeout` |  | duration | `10s` | per-modifier HTTP timeout for dynamic scoring (default 10s) |
 | `--sqlite-row-limit` |  | int | `1000` | Max rows per table for SQLite extraction (0 for unlimited) |
 | `--store-blobs` |  | bool | `false` | Store file contents in blobs/ directory |
-| `--url` |  | stringArray | `[]` | Download and scan a URL (repeatable; sequential) |
+| `--url` |  | stringArray | `[]` | Download and scan a URL (repeatable; downloaded in parallel, see --url-workers) |
 | `--url-file` |  | stringArray | `[]` | Read URLs from a file, one per line (repeatable) |
+| `--url-workers` |  | int | `4` | Number of parallel URL downloads for --url/--url-file (results are scanned in URL order) |
 | `--validate` |  | bool | `false` | validate detected secrets against their source APIs |
 | `--validate-workers` |  | int | `4` | number of concurrent validation workers |
 | `--workers` |  | int | `NumCPU` | Number of parallel scan workers |
@@ -1156,11 +1157,19 @@ Run as streaming server for Burp extension integration
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--experimental-binary-scan` |  | bool | `false` | Extract printable strings from compiled binaries and decode UTF-16 inside extracted archives |
+| `--extract` |  | extensions | `all` | Extract text from binary files (extensions: xlsx,docx,pdf,zip or 'all') |
+| `--extract-max-depth` |  | int | `5` | Max nested archive depth |
+| `--extract-max-size` |  | string | `10MB` | Max uncompressed size per extracted file |
+| `--extract-max-total` |  | string | `100MB` | Max total bytes to extract from one archive |
+| `--ignore` |  | string |  | Path to gitignore-style ignore file (replaces built-in defaults; use /dev/null to disable) |
 | `--include-noisy` |  | bool | `true` | Enable rules marked noisy: true (high false-positive rate) |
+| `--max-file-size` |  | int64 | `10485760` | Maximum file size to scan (bytes) |
 | `--rules` |  | string |  | Path to custom rules file or directory |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `all` | Ruleset to use: default, np.assets, np.hashes, all (all = no filtering) |
+| `--workers` |  | int | `NumCPU` | Number of requests with an id processed concurrently, and of parallel scan workers |
 
 ### Inherited flags
 

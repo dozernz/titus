@@ -9,7 +9,11 @@ import (
 
 // Request represents an incoming NDJSON request
 type Request struct {
-	Type    string          `json:"type"` // "scan" | "scan_batch" | "validate" | "close"
+	Type string `json:"type"` // "scan" | "scan_batch" | "validate" | "scan_path" | "scan_git" | "close"
+	// ID is chosen by the caller. A request with an id (protocol v2) runs
+	// concurrently with other such requests and its response echoes the id;
+	// a request without one (v1) is handled before the next is read.
+	ID      string          `json:"id,omitempty"`
 	Payload json.RawMessage `json:"payload"`
 }
 
@@ -27,7 +31,8 @@ type ScanBatchPayload struct {
 // Response represents an outgoing NDJSON response
 type Response struct {
 	Success bool            `json:"success"`
-	Type    string          `json:"type"` // "ready" | "scan" | "scan_batch" | "validate" | "error"
+	Type    string          `json:"type"`         // "ready" | "scan" | "scan_batch" | "validate" | "error"
+	ID      string          `json:"id,omitempty"` // the request's id (v2 requests only)
 	Data    json.RawMessage `json:"data,omitempty"`
 	Error   string          `json:"error,omitempty"`
 }
@@ -52,12 +57,50 @@ type ValidateResult struct {
 	Details    map[string]string `json:"details,omitempty"`
 }
 
-// ScanPathPayload is the payload for "scan_path" requests
+// ScanPathPayload is the payload for "scan_path" requests. Path, Source and
+// Git are the v2 fields (a request with an id), which uses the server's
+// extraction, ignore and size options. MaxFileSize, ExtractArchives and
+// IgnoreFile apply to v1 requests only.
 type ScanPathPayload struct {
 	Path            string `json:"path"`
+	Source          string `json:"source,omitempty"`
+	Git             bool   `json:"git,omitempty"`
 	MaxFileSize     int64  `json:"max_file_size,omitempty"`
 	ExtractArchives string `json:"extract_archives,omitempty"`
 	IgnoreFile      string `json:"ignore_file,omitempty"`
+}
+
+// ScanPathData is the data of a v2 "scan_path" response.
+type ScanPathData struct {
+	Source string `json:"source"`
+	// FilesScanned counts the blobs enumerated: files, archive members and,
+	// with git, blobs from history (each location counts).
+	FilesScanned int64 `json:"files_scanned"`
+	// BytesScanned is the total size of those blobs.
+	BytesScanned int64 `json:"bytes_scanned"`
+	// BlobsDeduped counts blobs not matched again because the same content
+	// was already matched by this server process (in this request or an
+	// earlier one); their matches are reported from the cache.
+	BlobsDeduped int64       `json:"blobs_deduped"`
+	Matches      []PathMatch `json:"matches"`
+}
+
+// PathMatch is a v1 match object plus every location of its blob in the
+// scanned target.
+type PathMatch struct {
+	*types.Match
+	Locations []PathLocation `json:"locations"`
+}
+
+// PathLocation is one place a matching blob was found. Path is relative to
+// the scanned directory (the file's name when a file was scanned), with "!"
+// between archive levels: "pkg.zip!inner/a.tar.gz!etc/app.env". Commit and
+// CommitDate (RFC 3339) are set for blobs found in git history, and null for
+// files and working-tree copies.
+type PathLocation struct {
+	Path       string  `json:"path"`
+	Commit     *string `json:"commit"`
+	CommitDate *string `json:"commit_date"`
 }
 
 // ScanGitPayload is the payload for "scan_git" requests
@@ -78,4 +121,7 @@ type ScanBlobResult struct {
 type ScanDoneData struct {
 	TotalMatches int `json:"total_matches"`
 	TotalBlobs   int `json:"total_blobs"`
+	// BlobsDeduped counts blobs not matched again because the same content
+	// was already matched by this server process.
+	BlobsDeduped int64 `json:"blobs_deduped"`
 }

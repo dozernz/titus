@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:a4a7c8ce68bde34bfe2d1d57ca993fb7be9ee7a8cfb6067cf4284a5c3d2c21b7",
+  "surfaceHash": "sha256:246037eacc619fd8be2294e030e19a5698ba404bccb1149ea38aab4dfd8d3cc8",
   "commands": [
     {
       "path": "titus",
@@ -3443,13 +3443,19 @@
           "name": "url",
           "type": "stringArray",
           "default": "[]",
-          "usage": "Download and scan a URL (repeatable; sequential)"
+          "usage": "Download and scan a URL (repeatable; downloaded in parallel, see --url-workers)"
         },
         {
           "name": "url-file",
           "type": "stringArray",
           "default": "[]",
           "usage": "Read URLs from a file, one per line (repeatable)"
+        },
+        {
+          "name": "url-workers",
+          "type": "int",
+          "default": "4",
+          "usage": "Number of parallel URL downloads for --url/--url-file (results are scanned in URL order)"
         },
         {
           "name": "validate",
@@ -3486,10 +3492,51 @@
       "runnable": true,
       "flags": [
         {
+          "name": "experimental-binary-scan",
+          "type": "bool",
+          "default": "false",
+          "usage": "Extract printable strings from compiled binaries and decode UTF-16 inside extracted archives"
+        },
+        {
+          "name": "extract",
+          "type": "extensions",
+          "default": "all",
+          "usage": "Extract text from binary files (extensions: xlsx,docx,pdf,zip or 'all')"
+        },
+        {
+          "name": "extract-max-depth",
+          "type": "int",
+          "default": "5",
+          "usage": "Max nested archive depth"
+        },
+        {
+          "name": "extract-max-size",
+          "type": "string",
+          "default": "10MB",
+          "usage": "Max uncompressed size per extracted file"
+        },
+        {
+          "name": "extract-max-total",
+          "type": "string",
+          "default": "100MB",
+          "usage": "Max total bytes to extract from one archive"
+        },
+        {
+          "name": "ignore",
+          "type": "string",
+          "usage": "Path to gitignore-style ignore file (replaces built-in defaults; use /dev/null to disable)"
+        },
+        {
           "name": "include-noisy",
           "type": "bool",
           "default": "true",
           "usage": "Enable rules marked noisy: true (high false-positive rate)"
+        },
+        {
+          "name": "max-file-size",
+          "type": "int64",
+          "default": "10485760",
+          "usage": "Maximum file size to scan (bytes)"
         },
         {
           "name": "online",
@@ -3534,6 +3581,12 @@
           "default": "false",
           "usage": "Verbose output",
           "inherited": true
+        },
+        {
+          "name": "workers",
+          "type": "int",
+          "default": "NumCPU",
+          "usage": "Number of requests with an id processed concurrently, and of parallel scan workers"
         }
       ]
     },

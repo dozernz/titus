@@ -182,6 +182,9 @@ func (e *FilesystemEnumerator) processFile(ctx context.Context, path string, cal
 						ArchivePath: path,
 						MemberPath:  ec.Name,
 					}
+					if len(ec.Members) > 1 {
+						prov.MemberChain = types.JoinMemberChain(ec.Members)
+					}
 					if err := callback(ec.Content, blobID, prov); err != nil {
 						return err
 					}
@@ -214,9 +217,16 @@ func shouldExtract(config Config, ext string, content []byte) bool {
 	if config.ExtractArchives == "all" {
 		return true
 	}
+	// An archive without a known extension is matched by its sniffed type
+	// (zip, tar, tar.gz, gz, 7z, bz2, xz).
+	sniffed := ""
+	if !isExtractable(ext) {
+		sniffed = sniffArchiveExt(content)
+	}
 	types := strings.Split(strings.ToLower(config.ExtractArchives), ",")
 	for _, t := range types {
-		if strings.TrimSpace(t) == strings.TrimPrefix(ext, ".") {
+		t = strings.TrimPrefix(strings.TrimSpace(t), ".")
+		if t == strings.TrimPrefix(ext, ".") || (sniffed != "" && t == strings.TrimPrefix(sniffed, ".")) {
 			return true
 		}
 	}

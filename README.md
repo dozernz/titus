@@ -465,6 +465,34 @@ Then load `dist/titus-burp-1.0.0-all.jar` in Burp Suite under Extensions > Add.
 
 The extension launches a `titus serve` process in the background and communicates over stdin/stdout using NDJSON. Detection rules are loaded once at startup. Validation from the extension needs network access: start Burp with `TITUS_ONLINE=1` in its environment, otherwise `titus serve` answers validate requests with a "network access is disabled" error.
 
+### Serve protocol
+
+`titus serve` reads NDJSON requests on stdin and writes NDJSON responses on stdout (diagnostics go to stderr). Rules are loaded once per process. It first sends `{"success":true,"type":"ready","data":{"version":"2.0.0"}}`.
+
+A request **without** an `id` (protocol v1, used by the Burp extension) is handled before the next request is read, and its response has no `id`. A request **with** a caller-chosen string `id` (v2) runs concurrently with other such requests, up to `--workers` at a time; responses may arrive out of order and always echo the `id`. All blob matching, from every request, runs on one shared pool of `--workers` goroutines with at most 2 x `--workers` blobs queued, so enumeration (and stdin reading, once `--workers` requests are in flight) is held back while the pool is busy. Read responses while you write requests.
+
+| Request | Response |
+|---|---|
+| `{"type":"scan","id":"c1","payload":{"content":"<text>","source":"<label>"}}` | `{"success":true,"type":"scan","id":"c1","data":{"source":"<label>","matches":[<match>...]}}` |
+| `{"type":"scan_batch","id":"b1","payload":{"items":[{"content":"..","source":".."}]}}` | `{"success":true,"type":"scan_batch","id":"b1","data":{"results":[..],"total":N}}` |
+| `{"type":"validate","id":"v1","payload":{"rule_id":"..","secret":"..","named_groups":{}}}` | `{"success":true,"type":"validate","id":"v1","data":{"status":"..","confidence":0.9,"message":".."}}` (needs `--online` / `TITUS_ONLINE=1`) |
+| `{"type":"scan_path","id":"p1","payload":{"path":"/abs/file-or-dir","source":"<label>","git":false}}` | one aggregated response, below |
+| `{"type":"scan_git","id":"g1","payload":{"path":"/abs/repo","walk_all":true}}` | streamed `scan_git_result` messages, then `scan_git_done`, each with the `id` |
+| `{"type":"close"}` | none: waits for the requests in flight, then exits 0 (as does the end of stdin) |
+
+Errors are `{"success":false,"type":"<request type>","id":"<id>","error":"<message>"}`.
+
+**scan_path (v2)** scans a local file or directory like `titus scan <path>`, using the server's `--extract` (default `all`), `--experimental-binary-scan`, `--extract-max-size`/`-total`/`-depth`, `--max-file-size` and `--ignore` (the payload's `max_file_size`, `extract_archives` and `ignore_file` override them). Archives are recognised by extension and by magic bytes (zip, gzip, tar, tar.gz, 7z, bzip2, xz), nested up to `--extract-max-depth`. With `"git":true` the path is a local git repository (bare or not) whose full history is scanned like `titus scan --git`, with local git operations only (never a fetch). The path must be absolute and exist; URLs are refused.
+
+```json
+{"success":true,"type":"scan_path","id":"p1","data":{
+  "source":"<label>","files_scanned":3,"bytes_scanned":156,"blobs_deduped":1,
+  "matches":[{ <match>,
+    "locations":[{"path":"pkg.zip!inner/a.tar.gz!etc/app.env","commit":null,"commit_date":null}]}]}}
+```
+
+`<match>` is the v1 match object (`RuleID`, `RuleName`, `Location`, `Groups`, `NamedGroups`, `Snippet`, ...). `locations` lists every place the matching content was found: `path` is relative to the scanned directory (the file name when a file was scanned) with `!` between archive levels; `commit` and `commit_date` (RFC 3339) are set for blobs from git history. `files_scanned` and `bytes_scanned` count every blob enumerated (files, archive members, git blobs). The server caches the matches of every blob it has matched, keyed by blob ID: content seen again, in the same request or a later one, is not matched again (`blobs_deduped` counts these) and its cached matches are reported with the new location. A v1 `scan_path` (no `id`) keeps the streamed `scan_path_result` / `scan_path_done` messages.
+
 ### Burp Extension Features
 
 - **Passive secret scanning**: automatically scans proxy traffic as it flows through Burp

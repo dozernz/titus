@@ -4,11 +4,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/praetorian-inc/titus/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -76,4 +78,46 @@ func TestURLEnumerator_SizeLimitCleansUp(t *testing.T) {
 	entries, err := os.ReadDir(tmp)
 	require.NoError(t, err)
 	require.Empty(t, entries)
+}
+
+// With Workers > 1 downloads overlap, but blobs arrive in URL order.
+func TestURLEnumerator_ParallelKeepsOrder(t *testing.T) {
+	const n = 3
+	var mu sync.Mutex
+	inflight, peak := 0, 0
+	arrived := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		inflight++
+		peak = max(peak, inflight)
+		if inflight == n {
+			close(arrived)
+		}
+		mu.Unlock()
+		// Hold every download until all n are in flight (or give up).
+		select {
+		case <-arrived:
+		case <-time.After(5 * time.Second):
+		}
+		mu.Lock()
+		inflight--
+		mu.Unlock()
+		_, _ = w.Write([]byte("doc " + r.URL.Path))
+	}))
+	defer server.Close()
+
+	var urls []string
+	for i := range n {
+		urls = append(urls, fmt.Sprintf("%s/%d.txt", server.URL, i))
+	}
+	var got []string
+	e := &URLEnumerator{URLs: urls, Workers: n, Config: Config{NumReaders: 1}}
+	require.NoError(t, e.Enumerate(context.Background(), func(content []byte, _ types.BlobID, p types.Provenance) error {
+		got = append(got, p.Path()+" "+string(content))
+		return nil
+	}))
+	require.Equal(t, n, peak)
+	require.Equal(t, []string{
+		urls[0] + " doc /0.txt", urls[1] + " doc /1.txt", urls[2] + " doc /2.txt",
+	}, got)
 }
