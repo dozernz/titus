@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/praetorian-inc/titus/pkg/datastore"
 	"github.com/praetorian-inc/titus/pkg/enum"
 	"github.com/praetorian-inc/titus/pkg/scanner"
 	"github.com/praetorian-inc/titus/pkg/serve"
@@ -29,7 +30,15 @@ Requests that carry an "id" run concurrently (up to --workers) and their
 responses echo it; requests without one are handled in order. scan_path
 requests with an id scan a local file, directory or (with "git":true) git
 repository using the extraction, ignore and size flags below. See the serve
-protocol section of the README.`,
+protocol section of the README.
+
+With --datastore PATH every blob scanned (of every request type) is also
+recorded, with its matches, findings and provenance, in a datastore like the
+one "titus scan --output PATH" writes, so "titus explore PATH" and "titus
+report PATH" work on it. A request may carry a "provenance" JSON object
+(for example {"source":"...","path":"...","url":"..."}), stored as extended
+provenance on every blob it scanned. Opening an existing datastore appends
+to it. The datastore is local: nothing is sent over the network.`,
 	RunE: runServe,
 }
 
@@ -40,6 +49,8 @@ var (
 	serveRuleset      string
 	serveIncludeNoisy bool
 	serveWorkers      int
+	serveDatastore    string
+	serveStoreBlobs   bool
 
 	serveMaxFileSize     int64
 	serveExtract         extensionsValue = "all"
@@ -70,6 +81,8 @@ func init() {
 	serveCmd.Flags().BoolVar(&serveIncludeNoisy, "include-noisy", true, "Enable rules marked noisy: true (high false-positive rate)")
 	serveCmd.Flags().IntVar(&serveWorkers, "workers", runtime.NumCPU(), "Number of requests with an id processed concurrently, and of parallel scan workers")
 	serveCmd.Flags().Lookup("workers").DefValue = "NumCPU"
+	serveCmd.Flags().StringVar(&serveDatastore, "datastore", "", "Record every scanned blob, its matches and provenance in this datastore directory (readable with 'titus explore' and 'titus report'); default: none")
+	serveCmd.Flags().BoolVar(&serveStoreBlobs, "store-blobs", false, "With --datastore, also keep the content of every scanned blob in its blobs/ directory")
 	serveEnumFlags.register(serveCmd.Flags())
 	rootCmd.AddCommand(serveCmd)
 }
@@ -93,6 +106,35 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	defer core.Close()
 
+	var recorder *serve.Recorder
+	if serveDatastore != "" {
+		s, ds, err := openScanStore(serveDatastore, serveStoreBlobs)
+		if err != nil {
+			return err
+		}
+		if ds != nil {
+			defer ds.Close()
+		} else {
+			defer s.Close()
+		}
+		scorer, err := buildScoringEngine()
+		if err != nil {
+			return fmt.Errorf("initializing scoring engine: %w", err)
+		}
+		var blobs *datastore.BlobStore
+		if ds != nil {
+			blobs = ds.BlobStore
+		}
+		recorder, err = serve.NewRecorder(s, blobs, rules, scorer, func(format string, args ...any) {
+			fmt.Fprintf(os.Stderr, format, args...)
+		})
+		if err != nil {
+			return err
+		}
+	} else if serveStoreBlobs {
+		return fmt.Errorf("--store-blobs needs --datastore")
+	}
+
 	// Set up signal handling
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -107,7 +149,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	// Create and run server
 	srv := serve.NewServer(core, cmd.InOrStdin(), cmd.OutOrStdout())
-	srv.SetOptions(serve.Options{Workers: serveWorkers, PathConfig: pathConfig})
+	srv.SetOptions(serve.Options{Workers: serveWorkers, PathConfig: pathConfig, Recorder: recorder})
 	srv.SetValidator(initServeValidators())
 	return srv.Run(ctx)
 }

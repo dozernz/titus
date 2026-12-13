@@ -15,17 +15,25 @@ type Request struct {
 	// a request without one (v1) is handled before the next is read.
 	ID      string          `json:"id,omitempty"`
 	Payload json.RawMessage `json:"payload"`
+	// Provenance is an optional free-form JSON object describing where the
+	// scanned content came from (for example {"source":"...","path":"...",
+	// "url":"..."}). It may also be given inside the payload, which takes
+	// precedence. With a datastore (--datastore) it is stored as extended
+	// provenance on every blob the request scanned.
+	Provenance map[string]any `json:"provenance,omitempty"`
 }
 
 // ScanPayload is the payload for "scan" requests
 type ScanPayload struct {
-	Content string `json:"content"`
-	Source  string `json:"source"`
+	Content    string         `json:"content"`
+	Source     string         `json:"source"`
+	Provenance map[string]any `json:"provenance,omitempty"`
 }
 
 // ScanBatchPayload is the payload for "scan_batch" requests
 type ScanBatchPayload struct {
-	Items []scanner.ContentItem `json:"items"`
+	Items      []scanner.ContentItem `json:"items"`
+	Provenance map[string]any        `json:"provenance,omitempty"`
 }
 
 // Response represents an outgoing NDJSON response
@@ -68,6 +76,9 @@ type ScanPathPayload struct {
 	MaxFileSize     int64  `json:"max_file_size,omitempty"`
 	ExtractArchives string `json:"extract_archives,omitempty"`
 	IgnoreFile      string `json:"ignore_file,omitempty"`
+	// Provenance is stored on every blob scanned (see Request.Provenance), in
+	// addition to the file, archive member or git provenance of the blob.
+	Provenance map[string]any `json:"provenance,omitempty"`
 }
 
 // ScanPathData is the data of a v2 "scan_path" response.
@@ -105,9 +116,10 @@ type PathLocation struct {
 
 // ScanGitPayload is the payload for "scan_git" requests
 type ScanGitPayload struct {
-	Path        string `json:"path"`
-	WalkAll     bool   `json:"walk_all,omitempty"`
-	MaxFileSize int64  `json:"max_file_size,omitempty"`
+	Path        string         `json:"path"`
+	WalkAll     bool           `json:"walk_all,omitempty"`
+	MaxFileSize int64          `json:"max_file_size,omitempty"`
+	Provenance  map[string]any `json:"provenance,omitempty"`
 }
 
 // ScanBlobResult is a streaming result for a single blob with matches

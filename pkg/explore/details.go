@@ -449,6 +449,8 @@ func renderLocations(m *matchRow, sel map[string]bool, maxWidth int) []string {
 // locations. The location line already carries the source and path.
 var extendedFields = []struct{ label, key string }{
 	{"Title:", "title"},
+	{"Name:", "name"},
+	{"Owner:", "owner"},
 	{"URL:", "url"},
 	{"Team:", "team"},
 	{"Project:", "project"},

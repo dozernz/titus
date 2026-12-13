@@ -3,7 +3,7 @@
 # titus CLI reference
 
 Every command, alias and flag below is derived from the cobra command tree, not from prose.
-Schema version 1, surface hash `sha256:246037eacc619fd8be2294e030e19a5698ba404bccb1149ea38aab4dfd8d3cc8`.
+Schema version 1, surface hash `sha256:c11631fb609c2b46aa663ad422c63e0d081536b601e2c25ad4292a986daf322f`.
 
 Regenerate with `make cli-docs` after adding, removing or renaming a command or a flag.
 
@@ -1157,6 +1157,7 @@ Run as streaming server for Burp extension integration
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--datastore` |  | string |  | Record every scanned blob, its matches and provenance in this datastore directory (readable with 'titus explore' and 'titus report'); default: none |
 | `--experimental-binary-scan` |  | bool | `false` | Extract printable strings from compiled binaries and decode UTF-16 inside extracted archives |
 | `--extract` |  | extensions | `all` | Extract text from binary files (extensions: xlsx,docx,pdf,zip or 'all') |
 | `--extract-max-depth` |  | int | `5` | Max nested archive depth |
@@ -1169,6 +1170,7 @@ Run as streaming server for Burp extension integration
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `all` | Ruleset to use: default, np.assets, np.hashes, all (all = no filtering) |
+| `--store-blobs` |  | bool | `false` | With --datastore, also keep the content of every scanned blob in its blobs/ directory |
 | `--workers` |  | int | `NumCPU` | Number of requests with an id processed concurrently, and of parallel scan workers |
 
 ### Inherited flags

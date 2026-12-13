@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"runtime"
 	"sync"
 
@@ -36,6 +37,8 @@ type Server struct {
 	// pathConfig holds the extraction, ignore and size options of v2
 	// scan_path requests; Root is set per request.
 	pathConfig enum.Config
+	// rec, when set, records every blob scanned (see Recorder).
+	rec *Recorder
 }
 
 // Options configures a Server. The zero value means NumCPU workers and the
@@ -48,6 +51,10 @@ type Options struct {
 	// options of "titus scan": extraction, binary scan, ignore file, size
 	// limits). Its Root is ignored.
 	PathConfig enum.Config
+	// Recorder, when not nil, receives every blob scanned by every request
+	// type, with its matches and provenance. The server flushes it before it
+	// answers a request.
+	Recorder *Recorder
 }
 
 // NewServer creates a new streaming server
@@ -68,6 +75,7 @@ func (s *Server) SetOptions(o Options) {
 	if s.workers < 1 {
 		s.workers = max(runtime.NumCPU(), 1)
 	}
+	s.rec = o.Recorder
 	s.pathConfig = o.PathConfig
 	if s.pathConfig.ExtractLimits == (enum.ExtractionLimits{}) {
 		s.pathConfig.ExtractLimits = enum.DefaultExtractionLimits()
@@ -95,6 +103,9 @@ func (s *Server) Run(ctx context.Context) error {
 	defer cancel()
 	stopPool := s.startPool()
 	defer stopPool()
+	if s.rec != nil {
+		defer s.rec.Flush()
+	}
 
 	var inflight sync.WaitGroup
 	slots := make(chan struct{}, s.workers)
@@ -177,17 +188,18 @@ func (s *Server) Run(ctx context.Context) error {
 // processRequest handles a single v1 request (no id) and returns true if the
 // server should exit
 func (s *Server) processRequest(ctx context.Context, req Request) bool {
+	payload := requestPayload(req)
 	switch req.Type {
 	case "scan":
-		s.handleScan(ctx, req.Payload)
+		s.handleScan(ctx, payload)
 	case "scan_batch":
-		s.handleScanBatch(ctx, req.Payload)
+		s.handleScanBatch(ctx, payload)
 	case "validate":
-		s.handleValidate(ctx, req.Payload)
+		s.handleValidate(ctx, payload)
 	case "scan_path":
-		s.handleScanPath(ctx, req.Payload)
+		s.handleScanPath(ctx, payload)
 	case "scan_git":
-		s.handleScanGit(ctx, req.Payload, "")
+		s.handleScanGit(ctx, payload, "")
 	case "close":
 		return true
 	default:
@@ -203,18 +215,19 @@ func (s *Server) processRequestV2(ctx context.Context, req Request) {
 		data any
 		err  error
 	)
+	payload := requestPayload(req)
 	switch req.Type {
 	case "scan":
-		data, err = s.scan(ctx, req.Payload)
+		data, err = s.scan(ctx, payload)
 	case "scan_batch":
-		data, err = s.scanBatch(ctx, req.Payload)
+		data, err = s.scanBatch(ctx, payload)
 	case "validate":
-		data, err = s.validate(ctx, req.Payload)
+		data, err = s.validate(ctx, payload)
 	case "scan_path":
-		data, err = s.scanPathV2(ctx, req.Payload)
+		data, err = s.scanPathV2(ctx, payload)
 	case "scan_git":
 		// Streams scan_git_result messages and scan_git_done, each with id.
-		s.handleScanGit(ctx, req.Payload, req.ID)
+		s.handleScanGit(ctx, payload, req.ID)
 		return
 	default:
 		err = errors.New("unknown request type: " + req.Type)
@@ -282,6 +295,8 @@ func (s *Server) scan(ctx context.Context, payload json.RawMessage) (*scanner.Sc
 	}
 
 	populateSourcePositions([]byte(p.Content), result.Matches)
+	s.recordContent(p.Content, p.Source, p.Provenance, result.Matches)
+	s.flushRecorder()
 	return result, nil
 }
 
@@ -309,7 +324,9 @@ func (s *Server) scanBatch(ctx context.Context, payload json.RawMessage) (*scann
 
 	for i, scanResult := range result.Results {
 		populateSourcePositions([]byte(p.Items[i].Content), scanResult.Matches)
+		s.recordContent(p.Items[i].Content, p.Items[i].Source, p.Provenance, scanResult.Matches)
 	}
+	s.flushRecorder()
 	return result, nil
 }
 
@@ -377,7 +394,7 @@ func (s *Server) handleScanPath(ctx context.Context, payload json.RawMessage) {
 	}
 
 	enumerator := enum.NewFilesystemEnumerator(s.requestConfig(p.Path, p))
-	s.streamEnumeration(ctx, enumerator, "scan_path", "")
+	s.streamEnumeration(ctx, enumerator, "scan_path", "", p.Provenance)
 }
 
 // handleScanGit streams the results of a git history scan (scan_git_result
@@ -400,14 +417,14 @@ func (s *Server) handleScanGit(ctx context.Context, payload json.RawMessage, id 
 	})
 	enumerator.WalkAll = p.WalkAll
 
-	s.streamEnumeration(ctx, enumerator, "scan_git", id)
+	s.streamEnumeration(ctx, enumerator, "scan_git", id, p.Provenance)
 }
 
 // streamEnumeration matches every blob on the shared pool and sends a
 // <prefix>_result message per blob location with matches, then
 // <prefix>_done with the counts.
-func (s *Server) streamEnumeration(ctx context.Context, enumerator enum.Enumerator, prefix, id string) {
-	stats, err := s.enumerateAndMatch(ctx, enumerator, func(prov types.Provenance, matches []*types.Match) error {
+func (s *Server) streamEnumeration(ctx context.Context, enumerator enum.Enumerator, prefix, id string, provenance map[string]any) {
+	stats, err := s.enumerateAndMatch(ctx, enumerator, provenance, func(prov types.Provenance, matches []*types.Match) error {
 		data, err := json.Marshal(ScanBlobResult{
 			Source:  prov.Path(),
 			Kind:    prov.Kind(),
@@ -433,6 +450,61 @@ func (s *Server) streamEnumeration(ctx context.Context, enumerator enum.Enumerat
 		TotalBlobs:   int(stats.blobs.Load()),
 		BlobsDeduped: stats.deduped.Load(),
 	}, nil)
+}
+
+// requestPayload returns the request's payload, with the request's own
+// "provenance" object added to it unless the payload has one.
+func requestPayload(req Request) json.RawMessage {
+	if len(req.Provenance) == 0 {
+		return req.Payload
+	}
+	fields := map[string]json.RawMessage{}
+	if len(req.Payload) > 0 {
+		if err := json.Unmarshal(req.Payload, &fields); err != nil {
+			return req.Payload // not an object: the handler reports it
+		}
+	}
+	if _, ok := fields["provenance"]; ok {
+		return req.Payload
+	}
+	raw, err := json.Marshal(req.Provenance)
+	if err != nil {
+		return req.Payload
+	}
+	fields["provenance"] = raw
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return req.Payload
+	}
+	return out
+}
+
+// recordContent records a blob scanned by a scan or scan_batch request. Its
+// provenance is the request's provenance object, with the item's source as
+// its "path" when it has none, or just the item's source.
+func (s *Server) recordContent(content, source string, provenance map[string]any, matches []*types.Match) {
+	if s.rec == nil {
+		return
+	}
+	payload := map[string]any{}
+	if provenance != nil {
+		maps.Copy(payload, provenance)
+	} else {
+		payload["source"] = "serve"
+	}
+	if _, ok := payload["path"]; !ok && source != "" {
+		payload["path"] = source
+	}
+	data := []byte(content)
+	blobID := types.ComputeBlobID(data)
+	s.rec.StoreBlob(data)
+	s.rec.Record(blobID, int64(len(data)), []types.Provenance{types.ExtendedProvenance{Payload: payload}}, matches)
+}
+
+func (s *Server) flushRecorder() {
+	if s.rec != nil {
+		s.rec.Flush()
+	}
 }
 
 func populateSourcePositions(content []byte, matches []*types.Match) {

@@ -68,7 +68,7 @@ func (s *Server) scanPathV2(ctx context.Context, payload json.RawMessage) (*Scan
 		mu    sync.Mutex
 		blobs = make(map[types.BlobID]*pathBlob)
 	)
-	stats, err := s.enumerateAndMatch(ctx, enumerator, func(prov types.Provenance, matches []*types.Match) error {
+	stats, err := s.enumerateAndMatch(ctx, enumerator, p.Provenance, func(prov types.Provenance, matches []*types.Match) error {
 		locations := pathLocations(root, info.IsDir(), prov)
 		mu.Lock()
 		defer mu.Unlock()

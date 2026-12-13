@@ -98,8 +98,22 @@ type matchStats struct {
 // emit is called, possibly concurrently, for every blob location that has
 // matches, including blobs whose matches come from the cache. The matches
 // passed to emit are shared with the cache and must not be modified.
-func (s *Server) enumerateAndMatch(ctx context.Context, enumerator enum.Enumerator, emit func(types.Provenance, []*types.Match) error) (*matchStats, error) {
+//
+// With a Recorder, every blob location is recorded (with or without matches,
+// and also when its content was matched earlier), under its own provenance
+// and, when provenance is not nil, that client-supplied object as extended
+// provenance.
+func (s *Server) enumerateAndMatch(ctx context.Context, enumerator enum.Enumerator, provenance map[string]any, emit func(types.Provenance, []*types.Match) error) (*matchStats, error) {
 	stats := &matchStats{}
+	if s.rec != nil {
+		defer s.rec.Flush()
+	}
+	provs := func(prov types.Provenance) []types.Provenance {
+		if provenance == nil {
+			return []types.Provenance{prov}
+		}
+		return []types.Provenance{prov, types.ExtendedProvenance{Payload: provenance}}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -110,6 +124,11 @@ func (s *Server) enumerateAndMatch(ctx context.Context, enumerator enum.Enumerat
 	)
 	fail := func(err error) {
 		errOnce.Do(func() { firstErr = err; cancel() })
+	}
+	record := func(prov types.Provenance, size int64, blobID types.BlobID, matches []*types.Match) {
+		if s.rec != nil {
+			s.rec.Record(blobID, size, provs(prov), matches)
+		}
 	}
 	deliver := func(prov types.Provenance, matches []*types.Match) {
 		if len(matches) == 0 {
@@ -122,8 +141,9 @@ func (s *Server) enumerateAndMatch(ctx context.Context, enumerator enum.Enumerat
 	}
 
 	enumErr := enumerator.Enumerate(ctx, func(content []byte, blobID types.BlobID, prov types.Provenance) error {
+		size := int64(len(content))
 		stats.blobs.Add(1)
-		stats.bytes.Add(int64(len(content)))
+		stats.bytes.Add(size)
 
 		c := s.cache
 		c.mu.Lock()
@@ -133,6 +153,7 @@ func (s *Server) enumerateAndMatch(ctx context.Context, enumerator enum.Enumerat
 				wg.Add(1)
 				e.pending = append(e.pending, func(matches []*types.Match) {
 					defer wg.Done()
+					record(prov, size, blobID, matches)
 					deliver(prov, matches)
 				})
 				c.mu.Unlock()
@@ -140,6 +161,7 @@ func (s *Server) enumerateAndMatch(ctx context.Context, enumerator enum.Enumerat
 			}
 			matches := e.matches
 			c.mu.Unlock()
+			record(prov, size, blobID, matches)
 			deliver(prov, matches)
 			return nil
 		}
@@ -158,6 +180,9 @@ func (s *Server) enumerateAndMatch(ctx context.Context, enumerator enum.Enumerat
 				matches = nil
 			}
 			populateSourcePositions(content, matches)
+			if s.rec != nil {
+				s.rec.StoreBlob(content)
+			}
 
 			var pending []func([]*types.Match)
 			if entry != nil {
@@ -173,6 +198,9 @@ func (s *Server) enumerateAndMatch(ctx context.Context, enumerator enum.Enumerat
 				}
 				entry.done = true
 				c.mu.Unlock()
+			}
+			if err == nil {
+				record(prov, size, blobID, matches)
 			}
 			deliver(prov, matches)
 			for _, waiter := range pending {
