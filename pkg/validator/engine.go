@@ -45,6 +45,9 @@ func NewDefaultEngine(workers int) *Engine {
 	validators = append(validators, NewFreshdeskValidator())
 	validators = append(validators, NewHashiCorpValidator())
 	validators = append(validators, NewCoverallsValidator())
+	validators = append(validators, NewAzureSearchValidator())
+	validators = append(validators, NewAppSyncValidator())
+	validators = append(validators, NewPlanetScaleValidator())
 
 	// Embedded YAML validators
 	embedded, err := LoadEmbeddedValidators()
@@ -86,28 +89,12 @@ func (e *Engine) ValidateMatch(ctx context.Context, match *types.Match) (*types.
 	}
 
 	// Check cache first
-	if cached := e.cache.Get(secret); cached != nil {
+	key := matchCacheKey(match, secret)
+	if cached := e.cache.get(key); cached != nil {
 		return cached, nil
 	}
 
-	if err := netpolicy.Require("validation"); err != nil {
-		return types.NewValidationResult(types.StatusUndetermined, 0, err.Error()), nil
-	}
-
-	// Find appropriate validator
-	for _, v := range e.validators {
-		if v.CanValidate(match.RuleID) {
-			result, err := v.Validate(ctx, match)
-			if err != nil {
-				return types.NewValidationResult(types.StatusUndetermined, 0, fmt.Sprintf("validation error: %v", err)), nil
-			}
-			e.cache.Set(secret, result)
-			return result, nil
-		}
-	}
-
-	// No validator found
-	return types.NewValidationResult(types.StatusUndetermined, 0, "no validator available for this secret type"), nil
+	return e.validateSync(ctx, match, key)
 }
 
 // CanValidate reports whether any registered validator can handle the given rule ID.
@@ -153,7 +140,8 @@ func (e *Engine) ValidateAsync(ctx context.Context, match *types.Match) <-chan *
 	}
 
 	// Check cache first (fast path - no goroutine needed)
-	if cached := e.cache.Get(secret); cached != nil {
+	key := matchCacheKey(match, secret)
+	if cached := e.cache.get(key); cached != nil {
 		result <- cached
 		close(result)
 		return result
@@ -173,22 +161,23 @@ func (e *Engine) ValidateAsync(ctx context.Context, match *types.Match) <-chan *
 		}
 
 		// Re-check cache (another goroutine may have validated)
-		if cached := e.cache.Get(secret); cached != nil {
+		if cached := e.cache.get(key); cached != nil {
 			result <- cached
 			return
 		}
 
 		// Perform validation
-		r, _ := e.validateSync(ctx, match, secret)
+		r, _ := e.validateSync(ctx, match, key)
 		result <- r
 	}()
 
 	return result
 }
 
-// validateSync performs the actual validation.
-func (e *Engine) validateSync(ctx context.Context, match *types.Match, secret []byte) (*types.ValidationResult, error) {
+// validateSync runs the validator on a cache miss and stores its verdict.
+func (e *Engine) validateSync(ctx context.Context, match *types.Match, key string) (*types.ValidationResult, error) {
 	// Every validator calls a remote API or database: offline unless opted in.
+	// Returned before the cache is written, so going online later still validates.
 	if err := netpolicy.Require("validation"); err != nil {
 		return types.NewValidationResult(types.StatusUndetermined, 0, err.Error()), nil
 	}
@@ -198,7 +187,7 @@ func (e *Engine) validateSync(ctx context.Context, match *types.Match, secret []
 			if err != nil {
 				return types.NewValidationResult(types.StatusUndetermined, 0, fmt.Sprintf("validation error: %v", err)), nil
 			}
-			e.cache.Set(secret, result)
+			e.cache.set(key, result)
 			return result, nil
 		}
 	}
