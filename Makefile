@@ -4,8 +4,9 @@ GOBIN := $(shell go env GOPATH)/bin
 
 .PHONY: all build build-pure build-windows build-windows-vectorscan build-static build-wasm build-extension test test-race vet lint clean integration-test static-test build-burp install-burp clean-burp clean-extension check-vectorscan build-migrate-scores migrate-scores-dryrun migrate-scores-apply score-lint test-validators test-orcarouter record-fixtures scan-fixtures cli-docs
 
-VERSION ?= dev
-LDFLAGS := -ldflags "-s -w -X main.version=$(VERSION)"
+VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null || echo dev)
+COMMIT ?= $(shell git rev-parse --short=7 HEAD 2>/dev/null)$(shell git diff --quiet HEAD -- 2>/dev/null || echo -dirty)
+LDFLAGS := -ldflags "-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)"
 
 # Vectorscan/Hyperscan acceleration (default: enabled)
 # Override with CGO_ENABLED=0 or make build-pure for pure-Go fallback
@@ -164,7 +165,7 @@ WINDOWS_CC ?= x86_64-w64-mingw32-gcc
 WINDOWS_CXX ?= x86_64-w64-mingw32-g++
 build-windows-vectorscan:
 	@mkdir -p dist
-	GOWORK=off CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC="$(WINDOWS_CC)" CXX="$(WINDOWS_CXX)" go build -tags vectorscan -ldflags '-s -w -X main.version=$(VERSION) -linkmode external -extldflags "-static"' -o dist/titus-windows-amd64-vectorscan.exe ./cmd/titus
+	GOWORK=off CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC="$(WINDOWS_CC)" CXX="$(WINDOWS_CXX)" go build -tags vectorscan -ldflags '-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -linkmode external -extldflags "-static"' -o dist/titus-windows-amd64-vectorscan.exe ./cmd/titus
 
 # Build statically linked binary (pure Go, no CGO required)
 build-static:

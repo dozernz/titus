@@ -59,6 +59,9 @@ func init() {
 	rootCmd.PersistentFlags().BoolVarP(&quiet, "quiet", "q", false, "Quiet mode (errors only)")
 	rootCmd.PersistentFlags().BoolVar(&online, "online", false, "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default")
 
+	rootCmd.Version = versionString()
+	rootCmd.SetVersionTemplate("Titus {{.Version}} (Go port of NoseyParker)\n")
+
 	// Add subcommands
 	rootCmd.AddCommand(analyzeCmd)
 	rootCmd.AddCommand(scanCmd)

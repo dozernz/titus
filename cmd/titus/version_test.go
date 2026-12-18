@@ -26,3 +26,16 @@ func TestRunVersion(t *testing.T) {
 	assert.Contains(t, output, "Titus")
 	assert.Contains(t, output, version)
 }
+
+func TestVersionString_Commit(t *testing.T) {
+	oldV, oldC := version, commit
+	t.Cleanup(func() { version, commit = oldV, oldC })
+	version, commit = "v9.9.9", "0123456789abcdef"
+	assert.Contains(t, versionString(), "v9.9.9 (commit 0123456")
+	commit = "0123456-dirty"
+	assert.Contains(t, versionString(), "(commit 0123456, dirty)")
+}
+
+func TestRootVersionFlag(t *testing.T) {
+	assert.NotEmpty(t, rootCmd.Version)
+}
