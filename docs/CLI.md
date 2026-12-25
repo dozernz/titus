@@ -3,7 +3,7 @@
 # titus CLI reference
 
 Every command, alias and flag below is derived from the cobra command tree, not from prose.
-Schema version 1, surface hash `sha256:c11631fb609c2b46aa663ad422c63e0d081536b601e2c25ad4292a986daf322f`.
+Schema version 1, surface hash `sha256:10d1dad8212e95747ec496e7b1698b1ec99ae1a8e3fea3899fb30a61139b34d8`.
 
 Regenerate with `make cli-docs` after adding, removing or renaming a command or a flag.
 
@@ -696,6 +696,7 @@ Interactively explore scan results
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--datastore` |  | string | `titus.ds` | Path to datastore directory or file |
+| `--since` |  | string |  | Only show results from git commits on or after this date: YYYY, YYYY-MM or YYYY-MM-DD (UTC). Results without a commit date are kept |
 
 ### Inherited flags
 

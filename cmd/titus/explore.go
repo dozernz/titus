@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/praetorian-inc/titus/pkg/explore"
@@ -10,6 +11,7 @@ import (
 
 var (
 	exploreDatastore string
+	exploreSince     string
 )
 
 var exploreCmd = &cobra.Command{
@@ -33,6 +35,7 @@ Features:
 
 func init() {
 	exploreCmd.Flags().StringVar(&exploreDatastore, "datastore", "titus.ds", "Path to datastore directory or file")
+	exploreCmd.Flags().StringVar(&exploreSince, "since", "", "Only show results from git commits on or after this date: YYYY, YYYY-MM or YYYY-MM-DD (UTC). Results without a commit date are kept")
 }
 
 func runExplore(cmd *cobra.Command, args []string) error {
@@ -43,7 +46,11 @@ func runExplore(cmd *cobra.Command, args []string) error {
 		exploreDatastore = args[0]
 	}
 
-	model, err := explore.New(exploreDatastore)
+	since, err := parseSinceDate(exploreSince)
+	if err != nil {
+		return err
+	}
+	model, err := explore.NewWithOptions(exploreDatastore, explore.Options{Since: since})
 	if err != nil {
 		return fmt.Errorf("loading datastore: %w", err)
 	}
@@ -55,4 +62,17 @@ func runExplore(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// parseSinceDate parses --since: YYYY, YYYY-MM or YYYY-MM-DD, in UTC. Empty means no limit.
+func parseSinceDate(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	for _, layout := range []string{"2006", "2006-01", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, time.UTC); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("invalid --since %q: use YYYY, YYYY-MM or YYYY-MM-DD", s)
 }

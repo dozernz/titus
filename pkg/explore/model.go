@@ -87,10 +87,15 @@ type Model struct {
 
 // New creates a new Model by loading data from the given datastore path.
 func New(datastorePath string) (Model, error) {
+	return newModel(datastorePath, Options{})
+}
+
+func newModel(datastorePath string, opts Options) (Model, error) {
 	data, err := loadData(datastorePath)
 	if err != nil {
 		return Model{}, err
 	}
+	data.findings = filterSince(data.findings, opts.Since)
 
 	facets := buildFacets(data.findings)
 

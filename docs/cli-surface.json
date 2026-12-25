@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:c11631fb609c2b46aa663ad422c63e0d081536b601e2c25ad4292a986daf322f",
+  "surfaceHash": "sha256:10d1dad8212e95747ec496e7b1698b1ec99ae1a8e3fea3899fb30a61139b34d8",
   "commands": [
     {
       "path": "titus",
@@ -2046,6 +2046,11 @@
           "default": "false",
           "usage": "Quiet mode (errors only)",
           "inherited": true
+        },
+        {
+          "name": "since",
+          "type": "string",
+          "usage": "Only show results from git commits on or after this date: YYYY, YYYY-MM or YYYY-MM-DD (UTC). Results without a commit date are kept"
         },
         {
           "name": "verbose",
