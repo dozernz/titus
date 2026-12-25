@@ -181,7 +181,7 @@ func (s *Server) enumerateAndMatch(ctx context.Context, enumerator enum.Enumerat
 			}
 			populateSourcePositions(content, matches)
 			if s.rec != nil {
-				s.rec.StoreBlob(content)
+				s.rec.StoreBlob(content, len(matches) > 0)
 			}
 
 			var pending []func([]*types.Match)

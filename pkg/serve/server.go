@@ -497,7 +497,7 @@ func (s *Server) recordContent(content, source string, provenance map[string]any
 	}
 	data := []byte(content)
 	blobID := types.ComputeBlobID(data)
-	s.rec.StoreBlob(data)
+	s.rec.StoreBlob(data, len(matches) > 0)
 	s.rec.Record(blobID, int64(len(data)), []types.Provenance{types.ExtendedProvenance{Payload: payload}}, matches)
 }
 

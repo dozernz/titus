@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:10d1dad8212e95747ec496e7b1698b1ec99ae1a8e3fea3899fb30a61139b34d8",
+  "surfaceHash": "sha256:70c2ab43d2bac0c4d41fa936575d900e9f629a303b956870fa03b52e78fc373d",
   "commands": [
     {
       "path": "titus",
@@ -3499,7 +3499,13 @@
         {
           "name": "datastore",
           "type": "string",
-          "usage": "Record every scanned blob, its matches and provenance in this datastore directory (readable with 'titus explore' and 'titus report'); default: none"
+          "usage": "Record every blob with matches, its matches and provenance in this datastore directory (readable with 'titus explore' and 'titus report'); default: none"
+        },
+        {
+          "name": "datastore-all-blobs",
+          "type": "bool",
+          "default": "false",
+          "usage": "With --datastore, also record blobs without matches and their provenance (as titus scan does; the datastore grows with everything scanned)"
         },
         {
           "name": "experimental-binary-scan",
@@ -3588,7 +3594,7 @@
           "name": "store-blobs",
           "type": "bool",
           "default": "false",
-          "usage": "With --datastore, also keep the content of every scanned blob in its blobs/ directory"
+          "usage": "With --datastore, also keep the content of every recorded blob in its blobs/ directory"
         },
         {
           "name": "verbose",

@@ -30,9 +30,19 @@ type Recorder struct {
 	scorer Scorer
 	logf   func(format string, args ...any)
 
+	// allBlobs records blobs without matches too (see SetAllBlobs).
+	allBlobs bool
+
 	mu      sync.Mutex
 	pending []recordItem
 }
+
+// SetAllBlobs makes the Recorder keep blobs without matches, with their
+// provenance (and content, with a blob store), like "titus scan" does. By
+// default only blobs with matches are kept: explore and report only show
+// those, and recording every clean blob makes the datastore grow with
+// everything scanned.
+func (r *Recorder) SetAllBlobs(all bool) { r.allBlobs = all }
 
 type recordItem struct {
 	blobID  types.BlobID
@@ -63,9 +73,12 @@ func NewRecorder(s store.Store, blobs *datastore.BlobStore, rules []*types.Rule,
 }
 
 // Record queues a scanned blob with every provenance it was found under.
-// Blobs without matches are recorded too, like "titus scan" does. It writes
-// the batch once it is full; write errors are logged.
+// A blob without matches is skipped unless SetAllBlobs(true). It writes the
+// batch once it is full; write errors are logged.
 func (r *Recorder) Record(blobID types.BlobID, size int64, provs []types.Provenance, matches []*types.Match) {
+	if len(matches) == 0 && !r.allBlobs {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pending = append(r.pending, recordItem{blobID: blobID, size: size, provs: provs, matches: matches})
@@ -76,8 +89,9 @@ func (r *Recorder) Record(blobID types.BlobID, size int64, provs []types.Provena
 
 // StoreBlob keeps the content of a blob, when the Recorder was given a blob
 // store.
-func (r *Recorder) StoreBlob(content []byte) {
-	if r.blobs == nil {
+// store, and the blob has matches or SetAllBlobs(true).
+func (r *Recorder) StoreBlob(content []byte, hasMatches bool) {
+	if r.blobs == nil || (!hasMatches && !r.allBlobs) {
 		return
 	}
 	if _, err := r.blobs.Store(content); err != nil {

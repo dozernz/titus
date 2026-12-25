@@ -22,6 +22,12 @@ import (
 // recordingServer is a v2 server that records to a datastore at dir.
 func recordingServer(t *testing.T, dir string) (*v2Server, *datastore.Datastore) {
 	t.Helper()
+	return recordingServerWith(t, dir, false)
+}
+
+// recordingServerWith is recordingServer, with SetAllBlobs(allBlobs).
+func recordingServerWith(t *testing.T, dir string, allBlobs bool) (*v2Server, *datastore.Datastore) {
+	t.Helper()
 	ds, err := datastore.Open(dir, datastore.Options{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ds.Close() })
@@ -29,6 +35,7 @@ func recordingServer(t *testing.T, dir string) (*v2Server, *datastore.Datastore)
 	require.NoError(t, err)
 	rec, err := NewRecorder(ds.Store, nil, rules, nil, func(f string, a ...any) { t.Logf(f, a...) })
 	require.NoError(t, err)
+	rec.SetAllBlobs(allBlobs)
 	return startV2Server(t, Options{Workers: 4, Recorder: rec, PathConfig: enum.Config{
 		ExtractArchives: "all", IgnoreFile: "/dev/null", MaxFileSize: 10 << 20, ExtractLimits: enum.DefaultExtractionLimits(),
 	}}), ds
@@ -64,7 +71,7 @@ func TestRecorder_RecordsAllRequestTypes(t *testing.T) {
 	// The same content again, under other provenance given at the request level.
 	s.send(t, `{"type":"scan","id":"c1","provenance":{"source":"upload","path":"batch 2 / notes.txt"},"payload":{"content":`+quote(string(secret))+`}}`)
 	require.True(t, s.next(t).Success)
-	// A clean blob is recorded too.
+	// A clean blob is not recorded by default.
 	s.send(t, `{"type":"scan_batch","id":"b1","payload":{"items":[{"source":"clean.txt","content":"nothing"}]}}`)
 	require.True(t, s.next(t).Success)
 	s.send(t, `{"type":"close"}`)
@@ -108,7 +115,23 @@ func TestRecorder_RecordsAllRequestTypes(t *testing.T) {
 	clean := types.ComputeBlobID([]byte("nothing"))
 	exists, err := ds.Store.BlobExists(clean)
 	require.NoError(t, err)
+	assert.False(t, exists)
+}
+
+// With SetAllBlobs(true) clean blobs are recorded with their provenance, as
+// titus scan does.
+func TestRecorder_AllBlobs(t *testing.T) {
+	dir := t.TempDir()
+	s, ds := recordingServerWith(t, filepath.Join(dir, "titus.ds"), true)
+	s.send(t, `{"type":"scan","id":"c1","provenance":{"source":"upload","path":"clean.txt"},"payload":{"content":"nothing"}}`)
+	require.True(t, s.next(t).Success)
+	s.send(t, `{"type":"close"}`)
+	s.wait(t)
+	clean := types.ComputeBlobID([]byte("nothing"))
+	exists, err := ds.Store.BlobExists(clean)
+	require.NoError(t, err)
 	assert.True(t, exists)
+	assert.Len(t, extendedPayloads(t, ds, clean), 1)
 }
 
 // Parallel requests write to one datastore without losing blobs (run with -race).
@@ -143,7 +166,7 @@ func TestRecorder_ParallelRequests(t *testing.T) {
 		}
 		ok, err := ds.Store.BlobExists(types.ComputeBlobID([]byte(content)))
 		require.NoError(t, err)
-		assert.True(t, ok, "blob %d", i)
+		assert.Equal(t, i%2 == 0, ok, "blob %d: only blobs with matches are recorded", i)
 	}
 	all, err := ds.Store.GetAllMatches()
 	require.NoError(t, err)
@@ -157,7 +180,7 @@ func TestRecorder_StoreBlobsAndNoRecorder(t *testing.T) {
 	defer ds.Close()
 	rec, err := NewRecorder(ds.Store, ds.BlobStore, nil, nil, func(string, ...any) {})
 	require.NoError(t, err)
-	rec.StoreBlob([]byte("hello"))
+	rec.StoreBlob([]byte("hello"), true)
 	assert.True(t, ds.BlobStore.Exists(types.ComputeBlobID([]byte("hello"))))
 
 	// Without a recorder a request with provenance still works.

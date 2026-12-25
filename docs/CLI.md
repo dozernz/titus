@@ -3,7 +3,7 @@
 # titus CLI reference
 
 Every command, alias and flag below is derived from the cobra command tree, not from prose.
-Schema version 1, surface hash `sha256:10d1dad8212e95747ec496e7b1698b1ec99ae1a8e3fea3899fb30a61139b34d8`.
+Schema version 1, surface hash `sha256:70c2ab43d2bac0c4d41fa936575d900e9f629a303b956870fa03b52e78fc373d`.
 
 Regenerate with `make cli-docs` after adding, removing or renaming a command or a flag.
 
@@ -1158,7 +1158,8 @@ Run as streaming server for Burp extension integration
 
 | Flag | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--datastore` |  | string |  | Record every scanned blob, its matches and provenance in this datastore directory (readable with 'titus explore' and 'titus report'); default: none |
+| `--datastore` |  | string |  | Record every blob with matches, its matches and provenance in this datastore directory (readable with 'titus explore' and 'titus report'); default: none |
+| `--datastore-all-blobs` |  | bool | `false` | With --datastore, also record blobs without matches and their provenance (as titus scan does; the datastore grows with everything scanned) |
 | `--experimental-binary-scan` |  | bool | `false` | Extract printable strings from compiled binaries and decode UTF-16 inside extracted archives |
 | `--extract` |  | extensions | `all` | Extract text from binary files (extensions: xlsx,docx,pdf,zip or 'all') |
 | `--extract-max-depth` |  | int | `5` | Max nested archive depth |
@@ -1171,7 +1172,7 @@ Run as streaming server for Burp extension integration
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `all` | Ruleset to use: default, np.assets, np.hashes, all (all = no filtering) |
-| `--store-blobs` |  | bool | `false` | With --datastore, also keep the content of every scanned blob in its blobs/ directory |
+| `--store-blobs` |  | bool | `false` | With --datastore, also keep the content of every recorded blob in its blobs/ directory |
 | `--workers` |  | int | `NumCPU` | Number of requests with an id processed concurrently, and of parallel scan workers |
 
 ### Inherited flags
