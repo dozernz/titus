@@ -3,7 +3,7 @@
 # titus CLI reference
 
 Every command, alias and flag below is derived from the cobra command tree, not from prose.
-Schema version 1, surface hash `sha256:645a01eddd0086f1a42878352befa659cfa86ee133d72ec0bec54ca54c277e5a`.
+Schema version 1, surface hash `sha256:527428da84b6c4d2be7235eb5f2dbc2fccad95527238959ffd36f0b6db15649a`.
 
 Regenerate with `make cli-docs` after adding, removing or renaming a command or a flag.
 
@@ -1105,7 +1105,8 @@ Scan a target for secrets
 | `--docker-all-tags` |  | bool | `false` | Scan every tag in a Docker repository |
 | `--docker-image-limit` |  | int | `0` | Maximum tagged images to scan with --docker-scan-all (0 = unlimited; shared across registry ZIPs) |
 | `--docker-image-workers` |  | int | `NumCPU` | Concurrent images for live --docker-scan-all scans (layer readers are shared across images) |
-| `--docker-list-all` |  | bool | `false` | List repositories with their tags and timestamps at a registry host or Docker Hub namespace |
+| `--docker-limit-size` |  | int64 | `0` | Maximum compressed image size in MB for --docker-scan-all (1 MB = 1000000 bytes; 0 = unlimited) |
+| `--docker-list-all` |  | bool | `false` | List repositories with their tags, timestamps, and compressed sizes at a registry host or Docker Hub namespace |
 | `--docker-list-images` |  | bool | `false` | List Docker repositories at a registry host or Docker Hub namespace |
 | `--docker-list-tags` |  | bool | `false` | List tags and timestamps for one Docker repository |
 | `--docker-scan-all` |  | bool | `false` | Scan every tag of every repository at a Docker registry host, Docker Hub namespace, or registry ZIP |

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/google/go-containerregistry/pkg/name"
 
 	"github.com/praetorian-inc/titus/pkg/datastore"
 	"github.com/praetorian-inc/titus/pkg/enum"
@@ -66,6 +69,7 @@ var (
 	scanDockerScanAll              bool
 	scanDockerImageWorkers         int
 	scanDockerImageLimit           int
+	scanDockerLimitSizeMB          int64
 	scanDockerStoreCleanProvenance bool
 	scanMaxFileSize                int64
 	scanContextLines               int
@@ -126,12 +130,13 @@ func init() {
 	scanCmd.Flags().BoolVar(&scanDockerAllTags, "docker-all-tags", false, "Scan every tag in a Docker repository")
 	scanCmd.Flags().BoolVar(&scanDockerListImages, "docker-list-images", false, "List Docker repositories at a registry host or Docker Hub namespace")
 	scanCmd.Flags().BoolVar(&scanDockerListTags, "docker-list-tags", false, "List tags and timestamps for one Docker repository")
-	scanCmd.Flags().BoolVar(&scanDockerListAll, "docker-list-all", false, "List repositories with their tags and timestamps at a registry host or Docker Hub namespace")
+	scanCmd.Flags().BoolVar(&scanDockerListAll, "docker-list-all", false, "List repositories with their tags, timestamps, and compressed sizes at a registry host or Docker Hub namespace")
 	scanCmd.Flags().BoolVar(&scanDockerAllImages, "docker-all-images", false, "Scan the newest tag of every repository at a Docker registry host or Docker Hub namespace")
 	scanCmd.Flags().BoolVar(&scanDockerScanAll, "docker-scan-all", false, "Scan every tag of every repository at a Docker registry host, Docker Hub namespace, or registry ZIP")
 	scanCmd.Flags().IntVar(&scanDockerImageWorkers, "docker-image-workers", runtime.NumCPU(), "Concurrent images for live --docker-scan-all scans (layer readers are shared across images)")
 	scanCmd.Flags().Lookup("docker-image-workers").DefValue = "NumCPU"
 	scanCmd.Flags().IntVar(&scanDockerImageLimit, "docker-image-limit", 0, "Maximum tagged images to scan with --docker-scan-all (0 = unlimited; shared across registry ZIPs)")
+	scanCmd.Flags().Int64Var(&scanDockerLimitSizeMB, "docker-limit-size", 0, "Maximum compressed image size in MB for --docker-scan-all (1 MB = 1000000 bytes; 0 = unlimited)")
 	scanCmd.Flags().BoolVar(&scanDockerStoreCleanProvenance, "docker-store-clean-provenance", false, "With live --docker-scan-all, also store clean file locations (increases datastore size)")
 	scanCmd.MarkFlagsMutuallyExclusive("docker-all-tags", "docker-list-images", "docker-list-tags", "docker-list-all", "docker-all-images", "docker-scan-all")
 	scanEnumFlags.register(scanCmd.Flags())
@@ -181,6 +186,8 @@ type blobJob struct {
 	stored bool
 	// classify publishes this blob's matching outcome for concurrent images.
 	classify bool
+	// dockerJob tracks when a queued Docker job has committed to the datastore.
+	dockerJob uint64
 }
 
 // incrementalJob decides what --incremental does with job. A blob not yet in
@@ -242,6 +249,12 @@ func runScan(cmd *cobra.Command, args []string) error {
 	if scanDockerImageLimit < 0 {
 		return fmt.Errorf("--docker-image-limit must be non-negative")
 	}
+	if scanDockerLimitSizeMB < 0 || scanDockerLimitSizeMB > math.MaxInt64/1000000 {
+		return fmt.Errorf("--docker-limit-size must be non-negative and fit in int64 bytes")
+	}
+	if (scanDockerLimitSizeMB > 0 || cmd.Flags().Changed("docker-limit-size")) && !scanDockerScanAll {
+		return fmt.Errorf("--docker-limit-size requires --docker-scan-all")
+	}
 	if (scanDockerImageLimit > 0 || cmd.Flags().Changed("docker-image-limit")) && !scanDockerScanAll {
 		return fmt.Errorf("--docker-image-limit requires --docker-scan-all")
 	}
@@ -283,7 +296,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("multiple targets require Docker registry ZIP scan mode")
 	}
 	if listDocker {
-		return listDockerRegistry(ctx, cmd.OutOrStdout(), dockerImage, registryTLS)
+		return listDockerRegistry(ctx, cmd.OutOrStdout(), dockerImage, registryTLS, cmd.ErrOrStderr())
 	}
 
 	if scanOutputPath == ":auto:" {
@@ -408,6 +421,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 		registry.ScanAllTags = scanDockerScanAll
 		registry.ImageWorkers = scanDockerImageWorkers
 		registry.ImageLimit = scanDockerImageLimit
+		registry.MaxImageBytes = scanDockerLimitSizeMB * 1000000
 		registry.ProgressFunc = dockerProgressFunc(cmd.ErrOrStderr())
 		registry.WarnFunc = func(format string, args ...any) {
 			fmt.Fprintln(cmd.ErrOrStderr(), "[warn]", types.SanitizeDisplay(fmt.Sprintf(format, args...)))
@@ -449,14 +463,27 @@ func runScan(cmd *cobra.Command, args []string) error {
 	if liveDockerScanAll {
 		dockerOutcomes = newDockerBlobOutcomes()
 	}
+	var dockerLayers *dockerLayerProgress
+	if isDockerTarget {
+		dockerLayers = newDockerLayerProgress(s)
+		hooks := dockerLayers.hooks(scanIncremental)
+		if registry, ok := enumerator.(*enum.DockerRegistryEnumerator); ok {
+			registry.LayerState = hooks
+		} else if dockerEnumerator != nil {
+			dockerEnumerator.LayerState = hooks
+		}
+	}
 
-	// Producer: enumerate blobs and send to workers (NO DB writes)
+	// Producer: enumerate blobs and send content to the matching/storage workers.
 	g.Go(func() error {
 		defer close(jobs)
 		if verbose {
 			fmt.Fprintf(os.Stderr, "[enumerate] Starting enumeration of %s\n", target)
 		}
 		sendJob := func(job blobJob) error {
+			if dockerLayers != nil {
+				job.dockerJob = dockerLayers.submitted.Add(1)
+			}
 			select {
 			case jobs <- job:
 				return nil
@@ -549,7 +576,8 @@ func runScan(cmd *cobra.Command, args []string) error {
 				matches []*types.Match
 				// locate is true when the blob's locations must be stored: it
 				// matched, or a timed-out rule queued it for DrainTimedOut.
-				locate bool
+				locate    bool
+				dockerJob uint64
 			}
 			var batch []batchItem
 
@@ -602,6 +630,17 @@ func runScan(cmd *cobra.Command, args []string) error {
 					}
 					return nil
 				})
+				if err == nil && dockerLayers != nil {
+					var committed, retries []uint64
+					for _, item := range batch {
+						if matcher.HasPendingRetry(m, item.blobID) {
+							retries = append(retries, item.dockerJob)
+						} else {
+							committed = append(committed, item.dockerJob)
+						}
+					}
+					err = dockerLayers.complete(committed, retries)
+				}
 				batch = batch[:0]
 				return err
 			}
@@ -631,11 +670,12 @@ func runScan(cmd *cobra.Command, args []string) error {
 				matchCount.Add(int64(len(matches)))
 
 				batch = append(batch, batchItem{
-					blobID:  job.blobID,
-					prov:    job.prov,
-					size:    job.size,
-					matches: matches,
-					locate:  locate,
+					blobID:    job.blobID,
+					prov:      job.prov,
+					size:      job.size,
+					matches:   matches,
+					locate:    locate,
+					dockerJob: job.dockerJob,
 				})
 				if len(batch) >= batchSize {
 					if err := flush(); err != nil {
@@ -647,7 +687,8 @@ func runScan(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	if err := g.Wait(); err != nil {
+	scanErr := g.Wait()
+	if err := scanErr; err != nil {
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 			// Normal shutdown, not an error
 		} else {
@@ -660,6 +701,11 @@ func runScan(cmd *cobra.Command, args []string) error {
 	// starvation-caused false timeouts while still catching real backtracking.
 	if err := drainTimedOutMatches(ctx, m, s, ruleMap, engine, &findingCount, &matchCount, accessibility); err != nil {
 		return fmt.Errorf("retrying timed-out blobs: %w", err)
+	}
+	if dockerLayers != nil && scanErr == nil {
+		if err := dockerLayers.completeRetries(); err != nil {
+			return fmt.Errorf("storing completed Docker layers: %w", err)
+		}
 	}
 
 	// Emit aggregate dynamic modifier stats if any errors occurred.
@@ -995,6 +1041,7 @@ func createDockerEnumerator(image string, registryTLS *bool, diagnostics io.Writ
 	enumerator := enum.NewDockerImageEnumerator(image, config)
 	if scanDockerScanAll {
 		enumerator.RegistryImageLimit = scanDockerImageLimit
+		enumerator.RegistryMaxImageBytes = scanDockerLimitSizeMB * 1000000
 	}
 	enumerator.RegistryTLS = registryTLS
 	enumerator.WarnFunc = func(format string, args ...any) {
@@ -1032,12 +1079,12 @@ func dockerProgressFuncWithClock(diagnostics io.Writer, now func() time.Time) fu
 			format, args = "%d/%d repositories processed", args[:2]
 		case strings.HasPrefix(format, "Finished reading"):
 			return
-		case strings.HasPrefix(format, "Repository "), strings.HasPrefix(format, "Tag "), strings.HasPrefix(format, "Reading image "), strings.HasPrefix(format, "Checking tag "), strings.HasPrefix(format, "Selected newest tag "), strings.HasPrefix(format, "Skipped unavailable tag "):
+		case strings.HasPrefix(format, "Repository "), strings.HasPrefix(format, "Tag "), strings.HasPrefix(format, "Reading image "), strings.HasPrefix(format, "Checking tag "), strings.HasPrefix(format, "Selected newest tag "), strings.HasPrefix(format, "Skipped unavailable tag "), strings.HasPrefix(format, "Skipping oversized image "):
 			if !verbose {
 				return
 			}
 		}
-		if format == "%d/%d images processed" || format == "%d/%d repositories processed" || format == "Listed tags for %d/%d repositories" {
+		if format == "%d/%d images processed" || format == "%d/%d repositories processed" || format == "Listed tags for %d/%d repositories" || format == "Fetched metadata for %d/%d tags" {
 			current, total := args[0].(int), args[1].(int)
 			previous, exists := counters[format]
 			if exists && previous.current == current && previous.total == total {
@@ -1053,18 +1100,34 @@ func dockerProgressFuncWithClock(diagnostics io.Writer, now func() time.Time) fu
 	}
 }
 
-func listDockerRegistry(ctx context.Context, out io.Writer, target string, registryTLS *bool) error {
+func listDockerRegistry(ctx context.Context, out io.Writer, target string, registryTLS *bool, diagnostics ...io.Writer) error {
 	registry, err := enum.NewDockerRegistryEnumerator(target, scanDockerListTags, registryTLS, enum.Config{})
 	if err != nil {
 		return err
 	}
-	repositories, err := registry.ListRepositories(ctx)
+	if len(diagnostics) > 0 {
+		registry.WarnFunc = func(f string, a ...any) {
+			fmt.Fprintln(diagnostics[0], "[warn]", types.SanitizeDisplay(fmt.Sprintf(f, a...)))
+		}
+		if scanDockerListAll {
+			registry.ProgressFunc = dockerProgressFunc(diagnostics[0])
+		}
+	}
+	var allTags [][]enum.DockerTag
+	var repositories []name.Repository
+	if scanDockerListAll {
+		repositories, allTags, err = registry.ListAllTags(ctx)
+	} else {
+		repositories, err = registry.ListRepositories(ctx)
+	}
 	if err != nil {
 		return err
 	}
-	for _, repo := range repositories {
+	for i, repo := range repositories {
 		var tags []enum.DockerTag
-		if scanDockerListTags || scanDockerListAll {
+		if scanDockerListAll {
+			tags = allTags[i]
+		} else if scanDockerListTags {
 			tags, err = registry.ListTags(ctx, repo)
 			if err != nil {
 				return err
@@ -1078,7 +1141,14 @@ func listDockerRegistry(ctx context.Context, out io.Writer, target string, regis
 			if !tag.Timestamp.IsZero() {
 				date = tag.Timestamp.UTC().Format(time.RFC3339Nano)
 			}
-			if _, err := fmt.Fprintf(out, "- %s (%s)\n", tag.Name, date); err != nil {
+			size := ""
+			if scanDockerListAll {
+				size = "; compressed size unknown"
+				if tag.CompressedSize != nil {
+					size = fmt.Sprintf("; %.2f MB compressed", float64(*tag.CompressedSize)/1e6)
+				}
+			}
+			if _, err := fmt.Fprintf(out, "- %s (%s%s)\n", tag.Name, date, size); err != nil {
 				return err
 			}
 		}

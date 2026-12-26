@@ -77,6 +77,25 @@ func (s *SQLiteStore) BlobExists(id types.BlobID) (bool, error) {
 	return count > 0, err
 }
 
+func (s *SQLiteStore) AddDockerLayer(digest string) error {
+	_, err := s.e.Exec("INSERT OR IGNORE INTO docker_layers (digest) VALUES (?)", digest)
+	return err
+}
+
+func (s *SQLiteStore) DockerLayerScanned(digest string) (bool, error) {
+	var scanned bool
+	err := s.e.QueryRow("SELECT scanned FROM docker_layers WHERE digest = ?", digest).Scan(&scanned)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return scanned, err
+}
+
+func (s *SQLiteStore) MarkDockerLayerScanned(digest string) error {
+	_, err := s.e.Exec("INSERT INTO docker_layers (digest, scanned) VALUES (?, 1) ON CONFLICT(digest) DO UPDATE SET scanned = 1", digest)
+	return err
+}
+
 func (s *SQLiteStore) AddMatch(m *types.Match) error {
 	groupsJSON, err := serializeGroups(m.Groups)
 	if err != nil {

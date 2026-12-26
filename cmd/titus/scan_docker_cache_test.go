@@ -103,13 +103,20 @@ func TestDockerScanAllSharedLayerLocations(t *testing.T) {
 						scanIncremental = incremental
 						downloads.Store(0)
 						matches := scanJSONMatches(t, scanForTest(t, server.Listener.Addr().String(), output, "json", false))
-						require.Equal(t, int64(1), downloads.Load())
+						if persistent && incremental {
+							require.Zero(t, downloads.Load(), "completed layer digests must skip downloads on incremental rescans")
+						} else {
+							require.Equal(t, int64(1), downloads.Load())
+						}
 						require.Len(t, matches, 1)
 						require.Len(t, matches[0].Locations, 4, "all tag locations must survive shared-layer reuse and incremental rescans")
 						if persistent {
 							db, err := sql.Open("sqlite", filepath.Join(output, "datastore.db"))
 							require.NoError(t, err)
 							defer db.Close()
+							var layers int
+							require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM docker_layers WHERE scanned = 1").Scan(&layers))
+							require.Equal(t, 1, layers)
 							id := types.ComputeBlobID(clean).Hex()
 							var blobs, provenance int
 							require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM blobs WHERE id = ?", id).Scan(&blobs))

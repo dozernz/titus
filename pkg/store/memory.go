@@ -23,14 +23,15 @@ type MemoryStore struct {
 	// batchMu serializes ExecBatch; mu guards each individual call.
 	batchMu sync.Mutex
 
-	mu         sync.RWMutex
-	blobs      map[string]blobRecord         // keyed by BlobID.Hex()
-	matches    []*types.Match                // all matches, in insertion order
-	matchIDs   map[string]struct{}           // stored match StructuralIDs; mirrors matches.structural_id UNIQUE
-	findings   map[string]*types.Finding     // keyed by structural_id
-	provenance map[string][]types.Provenance // keyed by BlobID.Hex()
-	provKeys   map[provenanceKey]struct{}    // mirrors the SQLite provenance UNIQUE key
-	provHosts  map[provenanceKey]*string     // mirrors provenance.host; nil is NULL (never written)
+	mu           sync.RWMutex
+	blobs        map[string]blobRecord         // keyed by BlobID.Hex()
+	dockerLayers map[string]bool               // compressed digest -> scan completed
+	matches      []*types.Match                // all matches, in insertion order
+	matchIDs     map[string]struct{}           // stored match StructuralIDs; mirrors matches.structural_id UNIQUE
+	findings     map[string]*types.Finding     // keyed by structural_id
+	provenance   map[string][]types.Provenance // keyed by BlobID.Hex()
+	provKeys     map[provenanceKey]struct{}    // mirrors the SQLite provenance UNIQUE key
+	provHosts    map[provenanceKey]*string     // mirrors provenance.host; nil is NULL (never written)
 
 	occurrences  map[string][]types.Occurrence // keyed by BlobID.Hex()
 	locationKeys map[locationKey]struct{}      // mirrors the blob_locations UNIQUE key
@@ -52,6 +53,7 @@ type locationKey struct {
 func NewMemory() *MemoryStore {
 	return &MemoryStore{
 		blobs:        make(map[string]blobRecord),
+		dockerLayers: make(map[string]bool),
 		matches:      make([]*types.Match, 0),
 		matchIDs:     make(map[string]struct{}),
 		findings:     make(map[string]*types.Finding),
@@ -61,6 +63,28 @@ func NewMemory() *MemoryStore {
 		occurrences:  make(map[string][]types.Occurrence),
 		locationKeys: make(map[locationKey]struct{}),
 	}
+}
+
+func (m *MemoryStore) AddDockerLayer(digest string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.dockerLayers[digest]; !ok {
+		m.dockerLayers[digest] = false
+	}
+	return nil
+}
+
+func (m *MemoryStore) DockerLayerScanned(digest string) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.dockerLayers[digest], nil
+}
+
+func (m *MemoryStore) MarkDockerLayerScanned(digest string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dockerLayers[digest] = true
+	return nil
 }
 
 // AddBlob stores a blob record.

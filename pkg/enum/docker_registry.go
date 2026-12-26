@@ -44,6 +44,10 @@ type DockerRegistryEnumerator struct {
 	// ImageLimit caps tagged images selected in repository/tag name order.
 	// Zero scans every tag. The limit applies before scheduling image workers.
 	ImageLimit int
+	// MaxImageBytes limits compressed config/layer bytes per selected tag.
+	// Zero is unlimited. Size is checked before config/layer bodies are read.
+	MaxImageBytes int64
+	LayerState    *DockerLayerState
 	// KeepLayerBlob optionally omits clean files from shared-layer replay after
 	// their first scan. It must wait for any queued matching work to finish.
 	KeepLayerBlob func(context.Context, types.BlobID) (bool, error)
@@ -248,6 +252,7 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 	var mu sync.Mutex
 	processed := 0
 	missingTags := 0
+	oversized := 0
 	completed := make([]int, len(repositories))
 	for i, repo := range repositories {
 		if len(tags[i]) == 0 {
@@ -268,10 +273,23 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 				if err != nil && !missing {
 					return err
 				}
+				tooLarge := false
+				if !missing && e.MaxImageBytes > 0 {
+					size, err := dockerCompressedSize(scanCtx, src)
+					if err != nil {
+						return fmt.Errorf("checking compressed size of %s: %w", ref.Name(), err)
+					}
+					tooLarge = size > e.MaxImageBytes
+					if tooLarge {
+						e.progress("Skipping oversized image %s: %.2f MB compressed exceeds %.2f MB limit", ref.Name(), float64(size)/1e6, float64(e.MaxImageBytes)/1e6)
+					}
+				}
 				if missing {
 					e.warn("Skipping unavailable tag %s: %v", ref.Name(), err)
-				} else if err := e.scanImageWithCache(scanCtx, ref, src, callback, cache); err != nil {
-					return err
+				} else if !tooLarge {
+					if err := e.scanImageWithCache(scanCtx, ref, src, callback, cache); err != nil {
+						return err
+					}
 				}
 				mu.Lock()
 				defer mu.Unlock()
@@ -280,6 +298,8 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 				if missing {
 					missingTags++
 					e.progress("Skipped unavailable tag %d/%d %s", j+1, len(tags[i]), ref.Name())
+				} else if tooLarge {
+					oversized++
 				} else {
 					e.progress("Finished reading tag %d/%d %s", j+1, len(tags[i]), ref.Name())
 				}
@@ -295,7 +315,10 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 		return err
 	}
 	if missingTags > 0 {
-		e.warn("Scanned %d images; skipped %d unavailable tag manifests", processed-missingTags, missingTags)
+		e.warn("Scanned %d images; skipped %d unavailable tag manifests", processed-missingTags-oversized, missingTags)
+	}
+	if oversized > 0 {
+		e.progress("Scanned %d images; skipped %d oversized images", processed-missingTags-oversized, oversized)
 	}
 	return ctx.Err()
 }
@@ -315,6 +338,10 @@ func (e *DockerRegistryEnumerator) warn(format string, args ...any) {
 const dockerTagInventoryWorkers = 8
 
 func (e *DockerRegistryEnumerator) inventoryTags(ctx context.Context, repositories []name.Repository) ([][]DockerTag, error) {
+	return e.inventoryTagsWithMetadata(ctx, repositories, false)
+}
+
+func (e *DockerRegistryEnumerator) inventoryTagsWithMetadata(ctx context.Context, repositories []name.Repository, preferHubMetadata bool) ([][]DockerTag, error) {
 	tags := make([][]DockerTag, len(repositories))
 	g, inventoryCtx := errgroup.WithContext(ctx)
 	g.SetLimit(dockerTagInventoryWorkers)
@@ -328,7 +355,7 @@ func (e *DockerRegistryEnumerator) inventoryTags(ctx context.Context, repositori
 			mu.Lock()
 			e.progress("Repository %d/%d %s: listing tags", i+1, len(repositories), repo.Name())
 			mu.Unlock()
-			entries, err := e.tags(inventoryCtx, repo, false)
+			entries, err := e.tags(inventoryCtx, repo, preferHubMetadata)
 			if err != nil {
 				return err
 			}
@@ -361,8 +388,9 @@ func (e *DockerRegistryEnumerator) progress(format string, args ...any) {
 // DockerTag contains a tag name and its creation or last update timestamp.
 // A zero timestamp means the image supplies no date.
 type DockerTag struct {
-	Name      string    `json:"name"`
-	Timestamp time.Time `json:"last_updated"`
+	Name           string    `json:"name"`
+	Timestamp      time.Time `json:"last_updated"`
+	CompressedSize *int64    `json:"compressed_size,omitempty"`
 }
 
 // ListTags returns repository tags in descending timestamp order.
@@ -515,6 +543,7 @@ func (e *DockerRegistryEnumerator) scanImageWithCache(ctx context.Context, ref n
 	e.progress("Reading image %s: metadata and layer contents", ref.Name())
 	image := NewDockerImageEnumerator(ref.Name(), e.config)
 	image.ProgressFunc = e.progress
+	image.LayerState = e.LayerState
 	var err error
 	if cache == nil {
 		err = image.enumerateImage(ctx, src, callback)

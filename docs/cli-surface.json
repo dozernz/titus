@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:645a01eddd0086f1a42878352befa659cfa86ee133d72ec0bec54ca54c277e5a",
+  "surfaceHash": "sha256:527428da84b6c4d2be7235eb5f2dbc2fccad95527238959ffd36f0b6db15649a",
   "commands": [
     {
       "path": "titus",
@@ -3273,10 +3273,16 @@
           "usage": "Concurrent images for live --docker-scan-all scans (layer readers are shared across images)"
         },
         {
+          "name": "docker-limit-size",
+          "type": "int64",
+          "default": "0",
+          "usage": "Maximum compressed image size in MB for --docker-scan-all (1 MB = 1000000 bytes; 0 = unlimited)"
+        },
+        {
           "name": "docker-list-all",
           "type": "bool",
           "default": "false",
-          "usage": "List repositories with their tags and timestamps at a registry host or Docker Hub namespace"
+          "usage": "List repositories with their tags, timestamps, and compressed sizes at a registry host or Docker Hub namespace"
         },
         {
           "name": "docker-list-images",

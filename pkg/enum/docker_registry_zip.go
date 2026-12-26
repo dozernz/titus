@@ -108,6 +108,7 @@ func (e *DockerImageEnumerator) enumerateRegistryZIP(ctx context.Context, filena
 	if budget != nil && len(tags) > *budget {
 		tags = tags[:*budget]
 	}
+	oversized := 0
 	for i, tag := range tags {
 		link, err := readRegistryZIPEntry(archive.tags[tag], 256)
 		if err != nil {
@@ -117,10 +118,28 @@ func (e *DockerImageEnumerator) enumerateRegistryZIP(ctx context.Context, filena
 		if err != nil {
 			return fmt.Errorf("reading tag digest for %s: %w", tag, err)
 		}
+		if e.RegistryMaxImageBytes > 0 {
+			size, err := archive.compressedSize(ctx, digest)
+			if err != nil {
+				return fmt.Errorf("checking compressed size of %s: %w", tag, err)
+			}
+			if size > e.RegistryMaxImageBytes {
+				oversized++
+				if e.ProgressFunc != nil {
+					e.ProgressFunc("Skipping oversized image %s: %.2f MB compressed exceeds %.2f MB limit", tag, float64(size)/1e6, float64(e.RegistryMaxImageBytes)/1e6)
+					e.ProgressFunc("%d/%d images processed", i+1, len(tags))
+				}
+				if budget != nil {
+					*budget -= 1
+				}
+				continue
+			}
+		}
 		image := &DockerImageEnumerator{
-			Image:    filepath.ToSlash(filename) + "/" + tag,
-			WarnFunc: e.WarnFunc,
-			config:   e.config,
+			Image:      filepath.ToSlash(filename) + "/" + tag,
+			WarnFunc:   e.WarnFunc,
+			config:     e.config,
+			LayerState: e.LayerState,
 		}
 		if err := archive.scanManifest(ctx, image, digest, 0, make(map[v1.Hash]bool), callback); err != nil {
 			return fmt.Errorf("scanning %s in Docker registry ZIP %q: %w", tag, filename, err)
@@ -131,6 +150,9 @@ func (e *DockerImageEnumerator) enumerateRegistryZIP(ctx context.Context, filena
 		if budget != nil {
 			*budget -= 1
 		}
+	}
+	if oversized > 0 && e.ProgressFunc != nil {
+		e.ProgressFunc("Skipped %d oversized images", oversized)
 	}
 	return nil
 }
@@ -272,22 +294,24 @@ func (a *dockerRegistryZIP) scanManifest(ctx context.Context, image *DockerImage
 			}
 		}
 		for _, d := range append(append([]v1.Descriptor{}, manifest.Blobs...), manifest.Layers...) {
-			entry := a.blobs[d.Digest]
-			if entry == nil {
-				return fmt.Errorf("artifact blob %s is missing from archive", d.Digest)
-			}
-			limit := image.config.MaxFileSize
-			if limit > 0 && entry.UncompressedSize64 > uint64(limit) {
-				continue
-			}
-			if limit <= 0 {
-				limit = int64(entry.UncompressedSize64)
-			}
-			raw, err := readRegistryZIPEntry(entry, limit)
-			if err != nil {
-				return err
-			}
-			if err := image.emitArtifactBlob(ctx, raw, path.Join(dir, "blobs", d.Digest.String()), d, callback); err != nil {
+			if err := image.scanTrackedLayer(ctx, d.Digest.String(), func() error {
+				entry := a.blobs[d.Digest]
+				if entry == nil {
+					return fmt.Errorf("artifact blob %s is missing from archive", d.Digest)
+				}
+				limit := image.config.MaxFileSize
+				if limit > 0 && entry.UncompressedSize64 > uint64(limit) {
+					return nil
+				}
+				if limit <= 0 {
+					limit = int64(entry.UncompressedSize64)
+				}
+				raw, err := readRegistryZIPEntry(entry, limit)
+				if err != nil {
+					return err
+				}
+				return image.emitArtifactBlob(ctx, raw, path.Join(dir, "blobs", d.Digest.String()), d, callback)
+			}); err != nil {
 				return err
 			}
 		}

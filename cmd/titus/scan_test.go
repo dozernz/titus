@@ -62,6 +62,7 @@ func TestScanCommand_DockerListings(t *testing.T) {
 		config  = `{"created":"2025-09-01T00:00:00Z"}`
 	)
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(config)))
+	layerDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("layer")))
 	responses := map[string]struct {
 		body      string
 		mediaType string
@@ -74,7 +75,7 @@ func TestScanCommand_DockerListings(t *testing.T) {
 		"/v2/team/a/manifests/newer":   {`{"schemaVersion":1,"history":[{"v1Compatibility":"{\"created\":\"2026-02-01T05:04:05.120919+02:00\"}"}]}`, schema1},
 		"/v2/team/a/manifests/older":   {`{"schemaVersion":1,"history":[{"v1Compatibility":"{\"created\":\"2025-08-01T00:00:00Z\"}"}]}`, schema1},
 		"/v2/team/a/manifests/unknown": {`{"schemaVersion":1,"history":[{"v1Compatibility":"{}"}]}`, schema1},
-		"/v2/team/b/manifests/edge":    {fmt.Sprintf(`{"schemaVersion":2,"config":{"mediaType":"application/vnd.docker.container.image.v1+json","size":%d,"digest":%q}}`, len(config), digest), schema2},
+		"/v2/team/b/manifests/edge":    {fmt.Sprintf(`{"schemaVersion":2,"config":{"mediaType":"application/vnd.docker.container.image.v1+json","size":%d,"digest":%q},"layers":[{"mediaType":"application/vnd.docker.image.rootfs.diff.tar.gzip","digest":%q,"size":2500000}]}`, len(config), digest, layerDigest), schema2},
 		"/v2/team/b/blobs/" + digest:   {body: config},
 	}
 	mux := http.NewServeMux()
@@ -96,7 +97,7 @@ func TestScanCommand_DockerListings(t *testing.T) {
 	}{
 		{"docker-list-images", host, host + "/team/a\n" + host + "/team/b\n" + host + "/team/empty\n"},
 		{"docker-list-tags", "docker://" + host + "/team/a:older", imageA},
-		{"docker-list-all", host, imageA + host + "/team/b\n- edge (2025-09-01T00:00:00Z)\n" + host + "/team/empty\n"},
+		{"docker-list-all", host, strings.ReplaceAll(imageA, ")\n", "; 0.00 MB compressed)\n") + host + "/team/b\n- edge (2025-09-01T00:00:00Z; 2.50 MB compressed)\n" + host + "/team/empty\n"},
 	} {
 		t.Run(tc.flag, func(t *testing.T) {
 			cmd := &cobra.Command{}

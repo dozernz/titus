@@ -111,6 +111,7 @@ func (e *DockerImageEnumerator) scanArtifact(ctx context.Context, src *imageSour
 		}
 		childImage := NewDockerImageEnumerator(e.Image+"/manifests/"+child.Digest.String(), e.config)
 		childImage.ProgressFunc = e.ProgressFunc
+		childImage.LayerState = e.LayerState
 		if childSource.Artifact != nil {
 			err = childImage.scanArtifact(ctx, childSource, callback, cache, depth+1)
 		} else if cache != nil {
@@ -136,6 +137,15 @@ func (e *DockerImageEnumerator) scanArtifact(ctx context.Context, src *imageSour
 }
 
 func (e *DockerImageEnumerator) scanArtifactDescriptor(ctx context.Context, src *imageSource, d v1.Descriptor, config bool, callback blobCallback, cache *dockerRegistryLayerCache) error {
+	if !config {
+		return e.scanTrackedLayer(ctx, d.Digest.String(), func() error {
+			return e.readArtifactDescriptor(ctx, src, d, config, callback, cache)
+		})
+	}
+	return e.readArtifactDescriptor(ctx, src, d, config, callback, cache)
+}
+
+func (e *DockerImageEnumerator) readArtifactDescriptor(ctx context.Context, src *imageSource, d v1.Descriptor, config bool, callback blobCallback, cache *dockerRegistryLayerCache) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

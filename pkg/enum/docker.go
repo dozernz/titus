@@ -59,7 +59,9 @@ type DockerImageEnumerator struct {
 	// Nil uses the registry client's automatic protocol selection.
 	RegistryTLS *bool
 	// RegistryImageLimit limits tagged images across registry ZIPs (0 = unlimited).
-	RegistryImageLimit int
+	RegistryImageLimit    int
+	RegistryMaxImageBytes int64
+	LayerState            *DockerLayerState
 
 	// WarnFunc receives warnings about unavailable foreign layers in a registry ZIP.
 	WarnFunc func(string, ...any)
@@ -237,6 +239,19 @@ func (e *DockerImageEnumerator) scanLayer(ctx context.Context, layer v1.Layer, c
 }
 
 func (e *DockerImageEnumerator) scanLayerStream(ctx context.Context, layer v1.Layer, compressedDigest bool, callback blobCallback, retry bool) error {
+	if e.LayerState == nil {
+		return e.readLayerStream(ctx, layer, compressedDigest, callback, retry)
+	}
+	digest, err := layer.Digest()
+	if err != nil {
+		return err
+	}
+	return e.scanTrackedLayer(ctx, digest.String(), func() error {
+		return e.readLayerStream(ctx, layer, compressedDigest, callback, retry)
+	})
+}
+
+func (e *DockerImageEnumerator) readLayerStream(ctx context.Context, layer v1.Layer, compressedDigest bool, callback blobCallback, retry bool) error {
 	layerID := layer.DiffID
 	if compressedDigest {
 		// Registry archives and schema 1 already identify layers by this digest.

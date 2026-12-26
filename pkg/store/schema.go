@@ -45,6 +45,12 @@ func CreateSchema(db *sql.DB) error {
 	if err := createAnnotationsTable(db); err != nil {
 		return fmt.Errorf("creating annotations table: %w", err)
 	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS docker_layers (
+		digest TEXT PRIMARY KEY NOT NULL,
+		scanned INTEGER NOT NULL DEFAULT 0
+	)`); err != nil {
+		return fmt.Errorf("creating docker_layers table: %w", err)
+	}
 
 	return nil
 }

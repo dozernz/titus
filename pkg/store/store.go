@@ -60,6 +60,11 @@ type Store interface {
 	// BlobExists checks if a blob has already been scanned.
 	BlobExists(id types.BlobID) (bool, error)
 
+	// AddDockerLayer remembers a compressed layer digest without marking it done.
+	AddDockerLayer(digest string) error
+	DockerLayerScanned(digest string) (bool, error)
+	MarkDockerLayerScanned(digest string) error
+
 	// GetProvenance retrieves provenance for a blob.
 	GetProvenance(blobID types.BlobID) (types.Provenance, error)
 
