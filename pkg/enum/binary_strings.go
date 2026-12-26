@@ -60,6 +60,9 @@ func extractBinaryStrings(content []byte, state *extractState) []ExtractedConten
 			end++
 		}
 		if end-start >= minLength && int64(len(text))+int64(end-start)+1 <= limit {
+			if text == nil {
+				text = make([]byte, 0, min(len(content)/8, int(min(limit, 64<<10))))
+			}
 			text = append(text, content[start:end]...)
 			text = append(text, '\n')
 		}
@@ -70,6 +73,18 @@ func extractBinaryStrings(content []byte, state *extractState) []ExtractedConten
 	// printable and zero bytes. Scan the entire run once, independent of
 	// alignment and byte order.
 	for start := 0; start+2 < len(content); {
+		// Skip narrow-string spans in one search. Zero-heavy binary data
+		// and actual wide strings retain the cheap byte-by-byte path.
+		if printableASCII(content[start]) && content[start+1] != 0 {
+			zero := bytes.IndexByte(content[start+2:], 0)
+			if zero < 0 {
+				break
+			}
+			start += zero + 1
+			if start+2 >= len(content) {
+				break
+			}
+		}
 		if !printableASCII(content[start]) || content[start+1] != 0 || !printableASCII(content[start+2]) {
 			start++
 			continue
@@ -80,6 +95,9 @@ func extractBinaryStrings(content []byte, state *extractState) []ExtractedConten
 		}
 		length := (end-start)/2 + 1
 		if length >= minLength && int64(len(text))+int64(length)+1 <= limit {
+			if text == nil {
+				text = make([]byte, 0, min(len(content)/8, int(min(limit, 64<<10))))
+			}
 			for offset := start; offset <= end; offset += 2 {
 				text = append(text, content[offset])
 			}

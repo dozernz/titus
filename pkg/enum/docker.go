@@ -256,7 +256,7 @@ func (e *DockerImageEnumerator) scanLayerStream(ctx context.Context, layer v1.La
 				e.ProgressFunc("Layer %s: %s", layerName, fmt.Sprintf(format, args...))
 			}
 		}
-		rc = newDockerRetryReader(ctx, layer.Uncompressed, report)
+		rc = newDockerRetryReader(ctx, func() (io.ReadCloser, error) { return openDockerLayer(layer) }, report)
 	} else {
 		rc, err = layer.Uncompressed()
 	}
