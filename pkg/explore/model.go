@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -127,6 +128,9 @@ func (m Model) Init() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Clear pending clipboard after one render cycle
 	m.pendingClipboard = ""
+	// View sizes only its own copy of the panes; size this one too, so that
+	// scrolling and clicks act on the layout the user sees.
+	m.updateLayout()
 
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -136,8 +140,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case pagerFinishedMsg:
-		// Pager exited, TUI resumes automatically
-		return m, nil
+		// The TUI resumes by itself, but Bubble Tea turned mouse reporting off
+		// for the pager and does not turn it back on.
+		return m, tea.EnableMouseCellMotion
 
 	case clearFlashMsg:
 		m.flashMsg = ""
@@ -188,11 +193,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case keyMatches(msg, defaultKeys.FilterWider):
 			if m.showFilters && m.filterWidthPct < 80 {
 				m.filterWidthPct += 5
+				m.updateLayout()
 			}
 			return m, nil
 		case keyMatches(msg, defaultKeys.FilterNarrower):
 			if m.showFilters && m.filterWidthPct > 10 {
 				m.filterWidthPct -= 5
+				m.updateLayout()
 			}
 			return m, nil
 		case keyMatches(msg, defaultKeys.FocusFilters):
@@ -229,6 +236,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case keyMatches(msg, defaultKeys.OpenSource):
 				cmd := m.openSource()
 				return m, cmd
+			case keyMatches(msg, defaultKeys.ToggleSections):
+				m.details.toggleAll()
+				return m, nil
 			case keyMatches(msg, defaultKeys.CopySecret):
 				cmd := m.copySecretToClipboard()
 				return m, cmd
@@ -385,38 +395,10 @@ func (m Model) View() string {
 	// Status bar (bottom)
 	statusBar := m.renderStatusBar()
 
-	// Main layout
-	contentHeight := m.height - 2 // status bar + padding
-
-	var mainContent string
+	m.updateLayout()
+	mainContent := lipgloss.JoinVertical(lipgloss.Left, m.findings.View(), m.details.View())
 	if m.showFilters {
-		filtersWidth := m.width * m.filterWidthPct / 100
-		dataWidth := m.width - filtersWidth
-
-		findingsHeight := contentHeight * 40 / 100
-		detailsHeight := contentHeight - findingsHeight
-
-		m.filters.setSize(filtersWidth, contentHeight)
-		m.findings.setSize(dataWidth, findingsHeight)
-		m.details.setSize(dataWidth, detailsHeight)
-
-		filtersView := m.filters.View()
-		findingsView := m.findings.View()
-		detailsView := m.details.View()
-
-		dataColumn := lipgloss.JoinVertical(lipgloss.Left, findingsView, detailsView)
-		mainContent = lipgloss.JoinHorizontal(lipgloss.Top, filtersView, dataColumn)
-	} else {
-		dataWidth := m.width
-		findingsHeight := contentHeight * 40 / 100
-		detailsHeight := contentHeight - findingsHeight
-
-		m.findings.setSize(dataWidth, findingsHeight)
-		m.details.setSize(dataWidth, detailsHeight)
-
-		findingsView := m.findings.View()
-		detailsView := m.details.View()
-		mainContent = lipgloss.JoinVertical(lipgloss.Left, findingsView, detailsView)
+		mainContent = lipgloss.JoinHorizontal(lipgloss.Top, m.filters.View(), mainContent)
 	}
 
 	result := lipgloss.JoinVertical(lipgloss.Left, mainContent, statusBar)
@@ -538,7 +520,7 @@ func (m *Model) renderSourceContent(width, height int) string {
 
 func (m *Model) renderExcludeContent() string {
 	var sb strings.Builder
-	sb.WriteString("\n  Enter pattern (case-sensitive substring match on repo paths):\n")
+	sb.WriteString("\n  Enter pattern (case-sensitive substring match on repo paths and image names):\n")
 
 	if !m.excludeInListMode {
 		fmt.Fprintf(&sb, "  > %s_\n", types.SanitizeDisplay(m.excludeInput))
@@ -605,6 +587,7 @@ func (m *Model) handleMouseClick(x, y int) {
 		} else if x >= filtersWidth && y >= findingsHeight {
 			// Clicked in details pane
 			m.setFocus(paneDetails)
+			m.details.clickRow(y - findingsHeight - 2) // title + border top
 		}
 	} else {
 		findingsHeight := contentHeight * 40 / 100
@@ -625,6 +608,7 @@ func (m *Model) handleMouseClick(x, y int) {
 		} else {
 			// Clicked in details pane
 			m.setFocus(paneDetails)
+			m.details.clickRow(y - findingsHeight - 2)
 		}
 	}
 }
@@ -705,16 +689,17 @@ func (m *Model) hitTestPane(x, y, contentHeight int) focusedPane {
 }
 
 func (m *Model) applyFilters() {
-	// The Repository facet narrows locations as well as findings. The
+	// The Repository and Image facets narrow locations as well as findings. The
 	// findings pane takes the selection before its rows are set; the details
 	// pane accepts it in either order with setFinding.
-	sel := m.filters.facets.selectedValues(facetRepository)
+	sel := m.filters.facets.locationSelection()
 	m.findings.setRepoFilter(sel)
 	m.details.setRepoFilter(sel)
 
+	sels := m.filters.facets.selections()
 	var filtered []*findingRow
 	for _, f := range m.data.findings {
-		if m.filters.facets.hasActiveFilters() && !m.filters.facets.matchesFinding(f) {
+		if !matchesSelections(f, sels) {
 			continue
 		}
 		if m.matchesExclusion(f) {
@@ -733,16 +718,16 @@ func (m *Model) applyFilters() {
 }
 
 // matchesExclusion returns true if a finding should be excluded based on
-// active exclusion patterns. Case-sensitive substring match on repo paths.
+// active exclusion patterns. Case-sensitive substring match on repo paths
+// and image names.
 func (m *Model) matchesExclusion(f *findingRow) bool {
 	if len(m.excludePatterns) == 0 {
 		return false
 	}
-	for _, repo := range f.Repositories {
-		for _, pattern := range m.excludePatterns {
-			if strings.Contains(repo, pattern) {
-				return true
-			}
+	for _, pattern := range m.excludePatterns {
+		contains := func(name string) bool { return strings.Contains(name, pattern) }
+		if slices.ContainsFunc(f.Repositories, contains) || slices.ContainsFunc(f.Images, contains) {
+			return true
 		}
 	}
 	return false
@@ -963,8 +948,28 @@ func isLess(name string) bool {
 	return strings.EqualFold(base, "less")
 }
 
+// updateLayout sizes the panes for the terminal. A list whose size changed
+// scrolls to keep its cursor in view.
 func (m *Model) updateLayout() {
-	// Layout recalculation happens in View() based on current dimensions
+	if m.width <= 0 || m.height <= 0 {
+		return // size not known yet
+	}
+	contentHeight := m.height - 2 // status bar + padding
+	findingsHeight := contentHeight * 40 / 100
+	dataWidth := m.width
+	if m.showFilters {
+		filtersWidth := m.width * m.filterWidthPct / 100
+		dataWidth -= filtersWidth
+		if m.filters.width != filtersWidth || m.filters.height != contentHeight {
+			m.filters.setSize(filtersWidth, contentHeight)
+			m.filters.ensureVisible()
+		}
+	}
+	if m.findings.width != dataWidth || m.findings.height != findingsHeight {
+		m.findings.setSize(dataWidth, findingsHeight)
+		m.findings.ensureVisible()
+	}
+	m.details.setSize(dataWidth, contentHeight-findingsHeight)
 }
 
 // Close releases resources held by the model.
@@ -998,7 +1003,7 @@ FILTERS
 EXCLUSIONS
   /                 Open exclusion pattern editor
                     Patterns are case-sensitive substring matches
-                    Applied to repository paths
+                    Applied to repository paths and image names
 
 LAYOUT
   [/]               Resize filter pane (narrower/wider)
@@ -1012,6 +1017,8 @@ ANNOTATIONS
 
 VIEWS
   s                 Cycle sort column
+  e                 Expand/collapse long values and locations in details
+                    (or click a "more"/"hide" line)
   o                 Open source (pager for files, overlay for git)
   ?                 Toggle this help screen
 

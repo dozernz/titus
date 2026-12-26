@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/praetorian-inc/titus/pkg/rule"
 	"github.com/praetorian-inc/titus/pkg/store"
@@ -197,26 +198,30 @@ func buildFindingRowWith(f *types.Finding, matches []*types.Match, ruleMap map[s
 		row.Matches = append(row.Matches, mr)
 	}
 
-	row.Repositories = facetValues(row.Matches)
+	row.Repositories, row.Images = facetValues(row.Matches)
 
 	return row
 }
 
-// facetValues returns the distinct non-empty facet keys of the matches'
-// occurrences, sorted. A facet key is the occurrence's repository, or for an
-// extended location its source (see facetKey), so a facet value and a
-// location cannot drift; a legacy row keeps its stored repository string and
-// is therefore a value of its own.
-func facetValues(matches []*matchRow) []string {
-	set := make(map[string]struct{})
+// facetValues returns the distinct Repository and Image facet values of the
+// matches' occurrences, each sorted. Both come from facetKey, so a facet value
+// and a location cannot drift; a legacy row keeps its stored repository string
+// and is therefore a value of its own. An image value is its key without the
+// "docker://" scheme.
+func facetValues(matches []*matchRow) (repositories, images []string) {
+	repoSet := make(map[string]struct{})
+	imageSet := make(map[string]struct{})
 	for _, mr := range matches {
 		for _, o := range mr.Occurrences {
-			if k := facetKey(o); k != "" {
-				set[k] = struct{}{}
+			k := facetKey(o)
+			if image, ok := strings.CutPrefix(k, dockerScheme); ok {
+				imageSet[image] = struct{}{}
+			} else if k != "" {
+				repoSet[k] = struct{}{}
 			}
 		}
 	}
-	return slices.Sorted(maps.Keys(set))
+	return slices.Sorted(maps.Keys(repoSet)), slices.Sorted(maps.Keys(imageSet))
 }
 
 // blobData is the provenance and locations of one blob, as loaded from the

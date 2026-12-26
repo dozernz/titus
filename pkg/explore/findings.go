@@ -1,6 +1,7 @@
 package explore
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/praetorian-inc/titus/pkg/types"
 )
 
@@ -27,6 +29,9 @@ const (
 var sortFieldNames = [sortFieldCount]string{
 	"Rule Name", "Locations", "Validation", "Confidence", "Status",
 }
+
+// maxRuleNameWidth caps the Rule Name column.
+const maxRuleNameWidth = 40
 
 // findingsPane is the top-right findings table.
 type findingsPane struct {
@@ -49,6 +54,9 @@ type findingsPane struct {
 	// filter, and both are fixed after load.
 	counts map[*findingRow]int
 
+	// maxRuleName is the display width of the longest rule name in allRows.
+	maxRuleName int
+
 	// Column widths
 	colRuleName   int
 	colGroups     int
@@ -64,6 +72,9 @@ func newFindingsPane(rows []*findingRow) findingsPane {
 		rows:    rows,
 		sortAsc: true,
 		counts:  make(map[*findingRow]int),
+	}
+	for _, r := range rows {
+		fp.maxRuleName = max(fp.maxRuleName, ansi.StringWidth(types.SanitizeDisplay(r.RuleName)))
 	}
 	fp.sort()
 	return fp
@@ -227,11 +238,13 @@ func (fp findingsPane) View() string {
 	fp.colValidation = 8
 	fp.colConfidence = 8
 	fp.colStatus = 8
-	fp.colGroups = min(30, contentWidth/4)
-	fp.colRuleName = contentWidth - fp.colGroups - fp.colMatches - fp.colValidation - fp.colConfidence - fp.colStatus - 5 // separators
-	if fp.colRuleName < 10 {
-		fp.colRuleName = 10
-	}
+	// Rule Name and Groups share what the fixed columns, the leading space and
+	// the 5 separators leave. Rule Name is as wide as its longest value (at
+	// least its header), and gives way in a narrow pane; Groups gets the rest.
+	flexible := contentWidth - fp.colMatches - fp.colValidation - fp.colConfidence - fp.colStatus - 6
+	minGroups := min(30, contentWidth/4)
+	fp.colRuleName = min(max(fp.maxRuleName, len("Rule Name ^")), maxRuleNameWidth, max(10, flexible-minGroups))
+	fp.colGroups = max(minGroups, flexible-fp.colRuleName)
 
 	var b strings.Builder
 
@@ -284,6 +297,8 @@ func (fp findingsPane) View() string {
 			cell(statusStr, fp.colStatus),
 		)
 
+		// A narrow pane cannot hold every column: clip instead of wrapping.
+		line = ansi.Truncate(line, contentWidth, "")
 		if isCurrent && fp.focused {
 			line = selectedRowStyle.Width(contentWidth).Render(stripAnsi(line))
 		}
@@ -335,14 +350,16 @@ func (fp *findingsPane) setSize(w, h int) {
 	fp.height = h
 }
 
-// formatGroups renders capture groups as a display string.
+// formatGroups renders capture groups as a one-line display string. Line breaks
+// in a multi-line secret, such as a private key, become spaces so that it
+// cannot split its table row.
 func formatGroups(groups [][]byte) string {
 	if len(groups) == 0 {
 		return ""
 	}
 	parts := make([]string, len(groups))
 	for i, g := range groups {
-		parts[i] = sanitizeForDisplay(g)
+		parts[i] = strings.ReplaceAll(sanitizeForDisplay(bytes.ReplaceAll(g, []byte("\r\n"), []byte("\n"))), "\n", " ")
 	}
 	return strings.Join(parts, ", ")
 }

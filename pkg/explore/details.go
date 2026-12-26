@@ -16,7 +16,7 @@ import (
 // detailsPane shows match details for the selected finding.
 type detailsPane struct {
 	finding *findingRow
-	// repoFilter is the Repository facet selection; empty shows every location.
+	// repoFilter is the Repository and Image facet selection; empty shows every location.
 	repoFilter map[string]bool
 	// visibleMatchIdx holds the indexes into finding.Matches of the matches
 	// navigable under repoFilter. matchCursor indexes this slice.
@@ -26,6 +26,9 @@ type detailsPane struct {
 	height          int
 	offset          int // scroll offset for content
 	focused         bool
+	// expanded holds the keys of the expanded sections. Pane copies share the
+	// map, so it is replaced, never modified.
+	expanded map[string]bool
 	// cache holds the rendered location block of the selected match. It is a
 	// pointer so the copies bubbletea makes of the pane share one cache.
 	cache *locationsCache
@@ -38,10 +41,30 @@ type detailsPane struct {
 // is keyed by value, not by a counter, so pane copies that share the cache
 // can never read lines rendered under another copy's filter.
 type locationsCache struct {
-	match  *matchRow
-	filter map[string]bool // a private clone of the repo filter
-	width  int
-	lines  []string
+	match    *matchRow
+	filter   map[string]bool // a private clone of the repo filter
+	width    int
+	expanded bool
+	lines    []string
+	toggle   int // index in lines of the expand/collapse line, or -1
+}
+
+// maxValueLines is how many lines of a matched value a collapsed section shows.
+const maxValueLines = 4
+
+// Section keys of detailsPane.expanded. A capture group's key is its label
+// after groupSection or namedGroupSection.
+const (
+	locationsSection  = "locations"
+	snippetSection    = "snippet"
+	groupSection      = "group:"
+	namedGroupSection = "named:"
+)
+
+// toggle is a line that expands or collapses a section when clicked.
+type toggle struct {
+	line    int // index in the lines it was rendered with
+	section string
 }
 
 func newDetailsPane() detailsPane {
@@ -49,9 +72,10 @@ func newDetailsPane() detailsPane {
 }
 
 // setFinding shows f under the current repo filter, starting on its first
-// visible match.
+// visible match with every section collapsed.
 func (dp *detailsPane) setFinding(f *findingRow) {
 	dp.finding = f
+	dp.expanded = nil
 	dp.matchCursor = 0
 	dp.offset = 0
 	dp.recomputeVisibleMatches()
@@ -93,6 +117,59 @@ func (dp *detailsPane) hasVisibleLocation(m *matchRow) bool {
 		k := facetKey(o)
 		return k != "" && dp.repoFilter[k]
 	})
+}
+
+// toggleSection expands or collapses one section.
+func (dp *detailsPane) toggleSection(section string) {
+	expanded := maps.Clone(dp.expanded)
+	if expanded == nil {
+		expanded = make(map[string]bool)
+	}
+	expanded[section] = !expanded[section]
+	dp.expanded = expanded
+
+	// Collapsing a long value can leave the view below it: scroll back up to
+	// what is left of it.
+	_, toggles := dp.layout()
+	for _, t := range toggles {
+		if t.section == section && t.line < dp.offset {
+			dp.offset = max(0, t.line-maxValueLines)
+		}
+	}
+	dp.offset = min(dp.offset, dp.maxOffset())
+}
+
+// toggleAll expands every section, or collapses them all when none is left to
+// expand.
+func (dp *detailsPane) toggleAll() {
+	_, toggles := dp.layout()
+	expanded := make(map[string]bool, len(toggles))
+	for _, t := range toggles {
+		if !dp.expanded[t.section] {
+			for _, t := range toggles {
+				expanded[t.section] = true
+			}
+			break
+		}
+	}
+	dp.expanded = expanded
+	dp.offset = min(dp.offset, dp.maxOffset())
+}
+
+// clickRow handles a click on a visible content row, counted from 0.
+func (dp *detailsPane) clickRow(row int) {
+	if row < 0 || row >= dp.visibleRows() {
+		return
+	}
+	content, toggles := dp.layout()
+	// The same clamp as View, so the row is the line the user sees.
+	line := min(dp.offset, max(0, content.len()-1)) + row
+	for _, t := range toggles {
+		if t.line == line {
+			dp.toggleSection(t.section)
+			return
+		}
+	}
 }
 
 // nextMatch moves to the next visible match, if there is one.
@@ -221,44 +298,91 @@ func (c paneContent) window(off, n int) []string {
 	return out
 }
 
-// content returns the pane's lines in parts. Only the location block is
+// content returns the pane's lines in parts.
+func (dp detailsPane) content() paneContent {
+	content, _ := dp.layout()
+	return content
+}
+
+// layout returns the pane's lines in parts, and its toggles by line. Only the location block is
 // cached; the parts around it are bounded in size and rebuilt per call so
 // in-place edits (annotations, comments) show at once.
-func (dp detailsPane) content() paneContent {
+func (dp detailsPane) layout() (paneContent, []toggle) {
 	if dp.finding == nil {
-		return paneContent{{"  No finding selected"}}
+		return paneContent{{"  No finding selected"}}, nil
 	}
 
 	contentWidth := max(0, dp.width-4)
-	head := renderFindingHeader(dp.finding, contentWidth)
+	head, toggles := renderFindingHeader(dp.finding, contentWidth, dp.expanded)
 
 	m := dp.selectedMatch()
 	if m == nil {
-		return paneContent{append(head, "  No matches")}
+		return paneContent{append(head, "  No matches")}, toggles
 	}
 	head = append(head,
 		fmt.Sprintf("  %s", headerRowStyle.Render(fmt.Sprintf("Match %d/%d (h/l to navigate)", dp.matchCursor+1, len(dp.visibleMatchIdx)))),
 		"  "+strings.Repeat("─", min(40, max(0, contentWidth-4))))
-	return paneContent{head, dp.matchBody(m, contentWidth), renderMatchTail(m, contentWidth)}
+	body, locations := dp.matchBody(m, contentWidth)
+	if locations >= 0 {
+		toggles = append(toggles, toggle{len(head) + locations, locationsSection})
+	}
+	tail, tailToggles := renderMatchTail(m, contentWidth, dp.expanded)
+	for _, t := range tailToggles {
+		toggles = append(toggles, toggle{len(head) + len(body) + t.line, t.section})
+	}
+	return paneContent{head, body, tail}, toggles
 }
 
-// matchBody returns the cached location and source lines of m, rendering them
-// only when the match, the repo filter or the width changed.
-func (dp detailsPane) matchBody(m *matchRow, width int) []string {
+// matchBody returns the cached location and source lines of m and the index of
+// the expand/collapse line among them (-1 for none), rendering them only when
+// the match, the repo filter, the width or the expansion changed.
+func (dp detailsPane) matchBody(m *matchRow, width int) ([]string, int) {
 	c := dp.cache
+	expanded := dp.expanded[locationsSection]
 	if c == nil {
-		return renderMatchBody(m, dp.repoFilter, width)
+		return renderMatchBody(m, dp.repoFilter, width, expanded)
 	}
-	if c.match != m || c.width != width || !maps.Equal(c.filter, dp.repoFilter) {
+	if c.match != m || c.width != width || c.expanded != expanded || !maps.Equal(c.filter, dp.repoFilter) {
+		lines, toggle := renderMatchBody(m, dp.repoFilter, width, expanded)
 		*c = locationsCache{match: m, filter: maps.Clone(dp.repoFilter), width: width,
-			lines: renderMatchBody(m, dp.repoFilter, width)}
+			expanded: expanded, lines: lines, toggle: toggle}
 	}
-	return c.lines
+	return c.lines, c.toggle
+}
+
+// appendValue appends the lines of a matched value. When there are more than
+// maxValueLines, it cuts them unless section is expanded, and adds a toggle
+// line below, which keeps an expanded value in one piece for copying.
+func appendValue(lines []string, toggles []toggle, value []string, indent, section string, expanded map[string]bool) ([]string, []toggle) {
+	rest := len(value) - maxValueLines
+	if rest <= 0 {
+		return append(lines, value...), toggles
+	}
+	if !expanded[section] {
+		value = value[:maxValueLines]
+	}
+	lines = append(lines, value...)
+	toggles = append(toggles, toggle{len(lines), section})
+	return append(lines, indent+helpKeyStyle.Render(toggleText(rest, "line", expanded[section]))), toggles
+}
+
+// renderGroup renders a labeled capture group, wrapped to maxWidth with its
+// continuation lines aligned under the value. It returns the value's indent too.
+func renderGroup(margin, label string, val []byte, maxWidth int) (lines []string, indent string) {
+	labelWidth := len(margin) + ansi.StringWidth(label) + 1
+	indent = strings.Repeat(" ", labelWidth)
+	lead := margin + fieldLabelStyle.Render(label) + " "
+	for _, line := range wrapLine(strings.TrimRight(sanitizeForDisplay(val), "\n"), max(1, maxWidth-labelWidth)) {
+		lines = append(lines, lead+snippetMatchStyle.Render(line))
+		lead = indent
+	}
+	return lines, indent
 }
 
 // renderFindingHeader renders the finding-level lines above the match.
-func renderFindingHeader(f *findingRow, contentWidth int) []string {
+func renderFindingHeader(f *findingRow, contentWidth int, expanded map[string]bool) ([]string, []toggle) {
 	var lines []string
+	var toggles []toggle
 
 	// Finding header
 	lines = append(lines, fmt.Sprintf("  %s %s",
@@ -274,17 +398,8 @@ func renderFindingHeader(f *findingRow, contentWidth int) []string {
 	// Groups with named groups if available
 	for i, g := range f.Groups {
 		label := fmt.Sprintf("Group %d:", i+1)
-		val := sanitizeForDisplay(g)
-		labelWidth := len(label) + 3 // "  " + label + " "
-		wrapped := wrapLine(val, max(1, contentWidth-labelWidth))
-		indent := strings.Repeat(" ", labelWidth)
-		for j, line := range wrapped {
-			if j == 0 {
-				lines = append(lines, "  "+fieldLabelStyle.Render(label)+" "+snippetMatchStyle.Render(line))
-			} else {
-				lines = append(lines, indent+snippetMatchStyle.Render(line))
-			}
-		}
+		value, indent := renderGroup("  ", label, g, contentWidth)
+		lines, toggles = appendValue(lines, toggles, value, indent, groupSection+label, expanded)
 	}
 
 	if f.AnnotationStatus != "" {
@@ -298,22 +413,29 @@ func renderFindingHeader(f *findingRow, contentWidth int) []string {
 			fieldValueStyle.Render(types.SanitizeDisplay(f.Comment))))
 	}
 
-	return append(lines, "")
+	return append(lines, ""), toggles
 }
 
+// renderMatchDetails renders the lines of a match, with its locations expanded
+// and its other sections collapsed.
 func renderMatchDetails(m *matchRow, sel map[string]bool, maxWidth int) []string {
-	return slices.Concat(renderMatchBody(m, sel, maxWidth), renderMatchTail(m, maxWidth))
+	body, _ := renderMatchBody(m, sel, maxWidth, true)
+	tail, _ := renderMatchTail(m, maxWidth, nil)
+	return slices.Concat(body, tail)
 }
 
 // renderMatchBody renders the parts of a match that grow with the data: its
-// locations and the details of its extended sources.
-func renderMatchBody(m *matchRow, sel map[string]bool, maxWidth int) []string {
-	return append(renderLocations(m, sel, maxWidth), renderSourceDetails(m.Provenance, sel)...)
+// locations and the details of its extended sources. The second result is the
+// index of the expand/collapse line, or -1.
+func renderMatchBody(m *matchRow, sel map[string]bool, maxWidth int, expanded bool) ([]string, int) {
+	lines, toggle := renderLocations(m, sel, maxWidth, expanded)
+	return append(lines, renderSourceDetails(m.Provenance, sel)...), toggle
 }
 
 // renderMatchTail renders the bounded per-match lines below the locations.
-func renderMatchTail(m *matchRow, maxWidth int) []string {
+func renderMatchTail(m *matchRow, maxWidth int, expanded map[string]bool) ([]string, []toggle) {
 	var lines []string
+	var toggles []toggle
 
 	// Blob
 	lines = append(lines, fmt.Sprintf("  %s %s",
@@ -346,19 +468,10 @@ func renderMatchTail(m *matchRow, maxWidth int) []string {
 	// Named groups
 	if len(m.NamedGroups) > 0 {
 		lines = append(lines, fmt.Sprintf("  %s", fieldLabelStyle.Render("Named Groups:")))
-		for name, val := range m.NamedGroups {
-			label := types.SanitizeDisplay(name) + ":"
-			sanitized := sanitizeForDisplay(val)
-			labelWidth := ansi.StringWidth(label) + 5 // "    " + label + " "
-			wrapped := wrapLine(sanitized, max(1, maxWidth-labelWidth))
-			indent := strings.Repeat(" ", labelWidth)
-			for j, line := range wrapped {
-				if j == 0 {
-					lines = append(lines, "    "+fieldLabelStyle.Render(label)+" "+snippetMatchStyle.Render(line))
-				} else {
-					lines = append(lines, indent+snippetMatchStyle.Render(line))
-				}
-			}
+		// Sorted, so that the lines keep their place between renders.
+		for _, name := range slices.Sorted(maps.Keys(m.NamedGroups)) {
+			value, indent := renderGroup("    ", types.SanitizeDisplay(name)+":", m.NamedGroups[name], maxWidth)
+			lines, toggles = appendValue(lines, toggles, value, indent, namedGroupSection+name, expanded)
 		}
 	}
 
@@ -389,24 +502,31 @@ func renderMatchTail(m *matchRow, maxWidth int) []string {
 			lines = append(lines, "    "+snippetContextStyle.Render(truncateString(line, snippetWidth)))
 		}
 	}
+	var matched []string
 	for _, line := range strings.Split(matching, "\n") {
-		lines = append(lines, "    "+snippetMatchStyle.Render(truncateString(line, snippetWidth)))
+		matched = append(matched, "    "+snippetMatchStyle.Render(truncateString(line, snippetWidth)))
 	}
+	lines, toggles = appendValue(lines, toggles, matched, "    ", snippetSection, expanded)
 	for _, line := range strings.Split(after, "\n") {
 		if line != "" {
 			lines = append(lines, "    "+snippetContextStyle.Render(truncateString(line, snippetWidth)))
 		}
 	}
 
-	return lines
+	return lines, toggles
 }
 
 // renderLocations renders the "Locations N:" heading and one line per location
 // visible under sel, using the shared human line format. Each line is
 // sanitized, then word-wrapped with a 6-space continuation indent. When the
 // locations could not be loaded, it says so instead of showing a count.
-func renderLocations(m *matchRow, sel map[string]bool, maxWidth int) []string {
+//
+// With more than one location, a line after the first one expands or collapses
+// the rest; the second result is its index, or -1. It stays in the same place in
+// both states, so a second click undoes the first.
+func renderLocations(m *matchRow, sel map[string]bool, maxWidth int, expanded bool) ([]string, int) {
 	wrapWidth := max(1, maxWidth-6)
+	toggle := -1
 	var lines []string
 	appendWrapped := func(text string) {
 		for j, part := range wrapWords(text, wrapWidth) {
@@ -430,6 +550,13 @@ func renderLocations(m *matchRow, sel map[string]bool, maxWidth int) []string {
 			if u := commitlink.URL(o); u != "" {
 				appendWrapped(types.SanitizeDisplay(u))
 			}
+			if rest := len(vis) - 1; i == 0 && rest > 0 {
+				toggle = len(lines)
+				lines = append(lines, "    "+helpKeyStyle.Render(toggleText(rest, "location", expanded)))
+				if !expanded {
+					break
+				}
+			}
 		}
 	}
 	if m.ProvenanceErr != nil {
@@ -442,7 +569,19 @@ func renderLocations(m *matchRow, sel map[string]bool, maxWidth int) []string {
 	if types.LocationsTruncated(m.Provenance) {
 		appendWrapped(types.LocationsTruncatedNotice)
 	}
-	return lines
+	return lines, toggle
+}
+
+// toggleText labels the line that shows or hides the last rest items of a
+// section; noun names one item.
+func toggleText(rest int, noun string, expanded bool) string {
+	if rest != 1 {
+		noun += "s"
+	}
+	if expanded {
+		return fmt.Sprintf("▾ hide %d %s (click or e)", rest, noun)
+	}
+	return fmt.Sprintf("▸ %d more %s (click or e)", rest, noun)
 }
 
 // extendedFields lists the extended-source payload fields shown below the
@@ -473,7 +612,7 @@ func renderSourceDetails(provs []types.Provenance, sel map[string]bool) []string
 		if !ok {
 			continue
 		}
-		if source, _ := p.Payload["source"].(string); len(sel) > 0 && !sel[source] {
+		if len(sel) > 0 && !slices.ContainsFunc(types.OccurrencesOf(p), func(o types.Occurrence) bool { return sel[facetKey(o)] }) {
 			continue
 		}
 		if id := extendedID(p.Payload); id != "" {

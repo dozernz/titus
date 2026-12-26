@@ -15,6 +15,7 @@ const (
 	facetCategory
 	facetValidation
 	facetRepository
+	facetImage
 )
 
 // facetDef defines a facet category.
@@ -28,6 +29,7 @@ var facetDefs = []facetDef{
 	{facetCategory, "Category"},
 	{facetValidation, "Validation"},
 	{facetRepository, "Repository"},
+	{facetImage, "Image"},
 }
 
 // facetValue is a single selectable value within a facet.
@@ -58,6 +60,7 @@ func buildFacets(findings []*findingRow) *facetState {
 	categories := make(map[string]int)
 	validations := make(map[string]int)
 	repositories := make(map[string]int)
+	images := make(map[string]int)
 
 	for _, f := range findings {
 		ruleNames[f.RuleName]++
@@ -75,12 +78,17 @@ func buildFacets(findings []*findingRow) *facetState {
 		for _, repo := range f.Repositories {
 			repositories[repo]++
 		}
+
+		for _, image := range f.Images {
+			images[image]++
+		}
 	}
 
 	fs.Values[facetRuleName] = mapToFacetValues(facetRuleName, ruleNames)
 	fs.Values[facetCategory] = mapToFacetValues(facetCategory, categories)
 	fs.Values[facetValidation] = mapToFacetValues(facetValidation, validations)
 	fs.Values[facetRepository] = mapToFacetValues(facetRepository, repositories)
+	fs.Values[facetImage] = mapToFacetValues(facetImage, images)
 
 	return fs
 }
@@ -107,6 +115,16 @@ func (fs *facetState) selectedValues(id facetID) map[string]bool {
 	return selected
 }
 
+// locationSelection returns the facetKey values selected in the Repository and
+// Image facets together, the selection that narrows locations.
+func (fs *facetState) locationSelection() map[string]bool {
+	sel := fs.selectedValues(facetRepository)
+	for image := range fs.selectedValues(facetImage) {
+		sel[dockerScheme+image] = true
+	}
+	return sel
+}
+
 // hasActiveFilters returns true if any facet has selections.
 func (fs *facetState) hasActiveFilters() bool {
 	for _, values := range fs.Values {
@@ -131,8 +149,23 @@ func (fs *facetState) resetAll() {
 // matchesFinding returns true if a finding passes all active filters.
 // Within a facet: OR (union). Across facets: AND (intersection).
 func (fs *facetState) matchesFinding(f *findingRow) bool {
+	return matchesSelections(f, fs.selections())
+}
+
+// selections returns the selected values of every facet, for testing many
+// findings without rescanning the facet values for each one.
+func (fs *facetState) selections() map[facetID]map[string]bool {
+	sels := make(map[facetID]map[string]bool, len(facetDefs))
 	for _, def := range facetDefs {
-		selected := fs.selectedValues(def.ID)
+		sels[def.ID] = fs.selectedValues(def.ID)
+	}
+	return sels
+}
+
+// matchesSelections is matchesFinding under selections read beforehand.
+func matchesSelections(f *findingRow, sels map[facetID]map[string]bool) bool {
+	for _, def := range facetDefs {
+		selected := sels[def.ID]
 		if len(selected) == 0 {
 			continue // no filter active for this facet
 		}
@@ -161,13 +194,17 @@ func (fs *facetState) matchesFinding(f *findingRow) bool {
 			if !selected[status] {
 				return false
 			}
-		case facetRepository:
-			// Repositories holds exactly the facet keys of the finding's
-			// occurrences, so this passes iff visibleOccurrences leaves at
-			// least one location of the finding. A finding with a match whose
+		case facetRepository, facetImage:
+			// Repositories and Images hold exactly the facet keys of the
+			// finding's occurrences, so this passes iff visibleOccurrences
+			// leaves at least one location of the finding. A finding with a match whose
 			// locations failed to load or were truncated is kept: the missing
 			// locations may be in the selection (S1).
-			if !locationsUnknown(f) && !slices.ContainsFunc(f.Repositories, func(repo string) bool { return selected[repo] }) {
+			values := f.Repositories
+			if def.ID == facetImage {
+				values = f.Images
+			}
+			if !locationsUnknown(f) && !slices.ContainsFunc(values, func(repo string) bool { return selected[repo] }) {
 				return false
 			}
 		}
@@ -184,8 +221,12 @@ func (fs *facetState) updateCounts(findings []*findingRow) {
 		}
 	}
 
+	// Counted by name first: a registry scan can hold thousands of images.
+	repositories := make(map[string]int)
+	images := make(map[string]int)
+	sels := fs.selections()
 	for _, f := range findings {
-		if !fs.matchesFinding(f) {
+		if !matchesSelections(f, sels) {
 			continue
 		}
 		// Increment counts for this finding's facet values
@@ -211,14 +252,18 @@ func (fs *facetState) updateCounts(findings []*findingRow) {
 				v.Count++
 			}
 		}
-		for _, v := range fs.Values[facetRepository] {
-			for _, repo := range f.Repositories {
-				if v.Value == repo {
-					v.Count++
-					break
-				}
-			}
+		for _, repo := range f.Repositories {
+			repositories[repo]++
 		}
+		for _, image := range f.Images {
+			images[image]++
+		}
+	}
+	for _, v := range fs.Values[facetRepository] {
+		v.Count = repositories[v.Value]
+	}
+	for _, v := range fs.Values[facetImage] {
+		v.Count = images[v.Value]
 	}
 }
 
@@ -230,6 +275,7 @@ type findingRow struct {
 	RuleName         string
 	Categories       []string
 	Repositories     []string // distinct non-empty facetKey values (repository, else extended source) across matches, sorted
+	Images           []string // distinct Docker image names without tags across matches, sorted
 	Groups           [][]byte
 	ValidationStatus string  // aggregated: "valid", "invalid", "undetermined", or ""
 	Confidence       float64 // mean confidence across matches
@@ -272,15 +318,16 @@ func matchLocationsUnknown(m *matchRow) bool {
 	return m.LocationsErr != nil || types.LocationsTruncated(m.Provenance)
 }
 
-// facetKey is an occurrence's Repository facet value: its repository, or for
-// an extended location its source (e.g. "confluence"). It is "" for a plain
-// file or a sourceless location, which have no facet value.
+// facetKey identifies an occurrence's Repository or Image facet value: its
+// Docker image (see imageKey), its repository, or for an extended location its
+// source (e.g. "confluence"). It is "" for a plain file or a sourceless
+// location, which have no facet value.
 func facetKey(o types.Occurrence) string {
-	return cmp.Or(o.Repository, o.Source)
+	return cmp.Or(imageKey(o), o.Repository, o.Source)
 }
 
-// visibleOccurrences returns the occurrences shown under the Repository facet
-// selection. An empty selection shows all of them (the input slice itself). A
+// visibleOccurrences returns the occurrences shown under the Repository and
+// Image facet selection (see locationSelection). An empty selection shows all of them (the input slice itself). A
 // non-empty selection shows only occurrences whose facetKey is selected, so it
 // hides those with no facet key.
 func visibleOccurrences(occs []types.Occurrence, sel map[string]bool) []types.Occurrence {

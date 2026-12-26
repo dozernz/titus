@@ -30,9 +30,10 @@ type keyMap struct {
 	Comment    key.Binding
 
 	// Views
-	OpenSource    key.Binding
-	ToggleHelp    key.Binding
-	ToggleFilters key.Binding
+	OpenSource     key.Binding
+	ToggleSections key.Binding
+	ToggleHelp     key.Binding
+	ToggleFilters  key.Binding
 
 	// Clipboard
 	CopySecret key.Binding
@@ -129,6 +130,10 @@ var defaultKeys = keyMap{
 	OpenSource: key.NewBinding(
 		key.WithKeys("o"),
 		key.WithHelp("o", "source"),
+	),
+	ToggleSections: key.NewBinding(
+		key.WithKeys("e"),
+		key.WithHelp("e", "expand details"),
 	),
 	ToggleHelp: key.NewBinding(
 		key.WithKeys("?"),

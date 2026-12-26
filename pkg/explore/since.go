@@ -59,7 +59,7 @@ func filterSince(rows []*findingRow, since time.Time) []*findingRow {
 			}
 			c := *f
 			c.Matches = kept
-			c.Repositories = facetValues(kept)
+			c.Repositories, c.Images = facetValues(kept)
 			f = &c
 		}
 		out = append(out, f)

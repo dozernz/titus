@@ -205,6 +205,7 @@ func TestDetailsPane_TenThousandLocationsAllReachable(t *testing.T) {
 	dp.setSize(120, 40)
 	dp.setFinding(&findingRow{RuleName: "r", RuleID: "id", Matches: []*matchRow{m}})
 
+	dp.toggleAll()
 	maxOff := dp.maxOffset()
 	if want := len(dp.contentLines()) - dp.visibleRows(); maxOff != want {
 		t.Fatalf("maxOffset = %d, want %d", maxOff, want)
@@ -255,6 +256,7 @@ func TestDetailsPane_RepoFilterAndFindingCommute(t *testing.T) {
 		dp.setRepoFilter(oldSel)
 		dp.setFinding(f)
 		dp = pressKey(dp, "l", 1) // on match 3
+		dp.toggleAll()
 		dp = pressKey(dp, "j", 5) // scrolled
 		if dp.selectedMatch() != m3 || dp.offset == 0 {
 			t.Fatalf("fixture: want match 3 scrolled, got cursor %d offset %d", dp.matchCursor, dp.offset)

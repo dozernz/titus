@@ -116,12 +116,14 @@ func matchWith(line int, occs ...types.Occurrence) *matchRow {
 	return m
 }
 
-// plainLines renders a match and returns its ANSI-stripped lines.
+// plainLines renders a match with its locations expanded and returns its
+// ANSI-stripped lines, without the expand/collapse line.
 func plainLines(m *matchRow, sel map[string]bool, width int) []string {
-	raw := renderMatchDetails(m, sel, width)
-	out := make([]string, len(raw))
-	for i, l := range raw {
-		out[i] = stripAnsi(l)
+	var out []string
+	for _, l := range renderMatchDetails(m, sel, width) {
+		if l = stripAnsi(l); !strings.HasPrefix(l, "    ▾ hide ") {
+			out = append(out, l)
+		}
 	}
 	return out
 }
@@ -425,6 +427,7 @@ func TestDetailsPane_ScrollOffsetClamped(t *testing.T) {
 	}
 	dp := newTestPane()
 	dp.setFinding(&findingRow{Matches: []*matchRow{matchWith(1, occs...)}})
+	dp.toggleAll()
 	dp = pressKey(dp, "j", 100)
 	bottom := paneView(dp)
 	maxOff := dp.offset

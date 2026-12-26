@@ -176,9 +176,9 @@ func (fp filterPane) View() string {
 			// always fits.
 			labelWidth := min(fp.width-12, fp.width-8-ansi.StringWidth(countText))
 			label := types.SanitizeDisplay(item.Label)
-			if item.FacetID == facetRepository {
-				// Keep the end of a repository name: owner/repo distinguishes
-				// repositories on the same host.
+			if item.FacetID == facetRepository || item.FacetID == facetImage {
+				// Keep the end of a repository or image name: owner/repo
+				// distinguishes repositories on the same host.
 				label = truncateStringLeft(label, labelWidth)
 			} else {
 				label = truncateString(label, labelWidth)
