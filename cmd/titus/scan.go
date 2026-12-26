@@ -409,6 +409,9 @@ func runScan(cmd *cobra.Command, args []string) error {
 		registry.ImageWorkers = scanDockerImageWorkers
 		registry.ImageLimit = scanDockerImageLimit
 		registry.ProgressFunc = dockerProgressFunc(cmd.ErrOrStderr())
+		registry.WarnFunc = func(format string, args ...any) {
+			fmt.Fprintln(cmd.ErrOrStderr(), "[warn]", types.SanitizeDisplay(fmt.Sprintf(format, args...)))
+		}
 		enumerator = registry
 	case isDockerTarget:
 		dockerEnumerator, err = createDockerEnumerator(dockerImage, registryTLS, cmd.ErrOrStderr())

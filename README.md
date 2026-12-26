@@ -243,6 +243,8 @@ titus scan --docker-scan-all --docker-image-limit 100 registry.example.com
 
 Live `--docker-scan-all` scans reuse layers by compressed digest across tags and repositories within the same run, including concurrent requests for a layer. Shared layers are downloaded and read once. By default, only files with matches (or pending matching retries) retain paths for replay to subsequent images. Clean content retains a compact blob record for `--incremental`, without per-image provenance. This reduces database writes and cached file paths while preserving all finding locations. Use `--docker-store-clean-provenance` to keep every clean location as well. Existing provenance is retained; this change does not compact an existing datastore. Each image's manifest and config are still scanned. Layer reuse is scoped to the current run.
 
+Live `--docker-scan-all` and `--docker-all-tags` skip tags identified as OCI artifacts with a warning, including registries that reject them during Accept-header negotiation. `--docker-scan-all` reports the number skipped; its overall progress counts scanned and skipped tags. Skipped artifacts consume a slot in `--docker-image-limit`. Missing manifests, authentication failures, and other errors still fail the scan.
+
 For example, this uses eight image workers, layer readers, and matching workers on an eight-core host:
 
 ```bash
