@@ -182,7 +182,8 @@ func TestScanCommand_DockerRegistryZIP(t *testing.T) {
 			if suppressProgress {
 				require.Empty(t, diagnostics.String())
 			} else {
-				require.Contains(t, diagnostics.String(), "[docker] Finished reading image 1/1 team/app:stable\n")
+				require.Contains(t, diagnostics.String(), "[docker] 1/1 images processed\n")
+				require.NotContains(t, diagnostics.String(), "Finished reading")
 			}
 		})
 	}
@@ -207,8 +208,8 @@ func TestDockerProgressFunc(t *testing.T) {
 	quiet = false
 	progress := dockerProgressFunc(&diagnostics)
 	require.NotNil(t, progress)
-	progress("Repository %d/%d %s", 1, 2, "registry.example.com/team/app")
-	require.Equal(t, "[docker] Repository 1/2 registry.example.com/team/app\n", diagnostics.String())
+	progress("%d/%d images processed", 1, 2)
+	require.Equal(t, "[docker] 1/2 images processed\n", diagnostics.String())
 	quiet = true
 	require.Nil(t, dockerProgressFunc(&diagnostics))
 }

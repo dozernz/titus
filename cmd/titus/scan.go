@@ -1005,10 +1005,50 @@ func createDockerEnumerator(image string, registryTLS *bool, diagnostics io.Writ
 }
 
 func dockerProgressFunc(diagnostics io.Writer) func(string, ...any) {
+	return dockerProgressFuncWithClock(diagnostics, time.Now)
+}
+
+func dockerProgressFuncWithClock(diagnostics io.Writer, now func() time.Time) func(string, ...any) {
 	if quiet {
 		return nil
 	}
+	type counter struct {
+		current, total int
+		printed        time.Time
+	}
+	var mu sync.Mutex
+	counters := make(map[string]counter)
 	return func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case strings.HasPrefix(format, "Opening registry ZIP"):
+			delete(counters, "%d/%d images processed")
+		case strings.HasPrefix(format, "Finished reading image %d/%d"):
+			format, args = "%d/%d images processed", args[:2]
+		case strings.HasPrefix(format, "Finished reading tag %d/%d") && scanDockerAllTags:
+			format, args = "%d/%d images processed", args[:2]
+		case strings.HasPrefix(format, "Finished reading repository %d/%d") && scanDockerAllImages:
+			format, args = "%d/%d repositories processed", args[:2]
+		case strings.HasPrefix(format, "Finished reading"):
+			return
+		case strings.HasPrefix(format, "Repository "), strings.HasPrefix(format, "Tag "), strings.HasPrefix(format, "Reading image "), strings.HasPrefix(format, "Checking tag "), strings.HasPrefix(format, "Selected newest tag "), strings.HasPrefix(format, "Skipped unavailable tag "):
+			if !verbose {
+				return
+			}
+		}
+		if format == "%d/%d images processed" || format == "%d/%d repositories processed" || format == "Listed tags for %d/%d repositories" {
+			current, total := args[0].(int), args[1].(int)
+			previous, exists := counters[format]
+			if exists && previous.current == current && previous.total == total {
+				return
+			}
+			timestamp := now()
+			if exists && current != 0 && current != total && timestamp.Sub(previous.printed) < 2*time.Second {
+				return
+			}
+			counters[format] = counter{current, total, timestamp}
+		}
 		fmt.Fprintln(diagnostics, "[docker]", types.SanitizeDisplay(fmt.Sprintf(format, args...)))
 	}
 }

@@ -197,12 +197,16 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 		return nil
 	}
 	missingTags := 0
+	if !allTags {
+		e.progress("%d/%d repositories processed", 0, len(repositories))
+	}
 	for i, repo := range repositories {
 		tags, err := listTags(i, repo)
 		if err != nil {
 			return err
 		}
 		if allTags {
+			e.progress("%d/%d images processed", 0, len(tags))
 			for j, tag := range tags {
 				ref := repo.Tag(tag.Name)
 				e.progress("Tag %d/%d %s: fetching image metadata", j+1, len(tags), ref.Name())
@@ -211,6 +215,7 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 					if errors.Is(err, errDockerTagMissing) {
 						missingTags++
 						e.warn("Skipping unavailable tag %s: %v", ref.Name(), err)
+						e.progress("%d/%d images processed", j+1, len(tags))
 						continue
 					}
 					return err
@@ -593,6 +598,19 @@ func dockerDescriptorImage(desc *remote.Descriptor) (*imageSource, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	// Image() may have resolved an index to an unmarked artifact child.
+	raw, err := img.RawManifest()
+	if err != nil {
+		return nil, err
+	}
+	var resolved dockerArtifact
+	if err := json.Unmarshal(raw, &resolved); err != nil {
+		return nil, err
+	}
+	if resolved.isArtifact() {
+		resolved.Raw = raw
+		return &imageSource{Artifact: &resolved, ParallelLayers: true}, nil
 	}
 	return &imageSource{Image: img, ParallelLayers: true, Schema1: schema1}, nil
 }

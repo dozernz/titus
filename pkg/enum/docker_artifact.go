@@ -41,6 +41,13 @@ func (a *dockerArtifact) isArtifact() bool {
 	if a.MediaType == ociArtifactMediaType || a.ArtifactType != "" {
 		return true
 	}
+	// Older signatures/SBOMs can use an ordinary image config and omit
+	// artifactType. Their layer descriptors still identify non-tar payloads.
+	for _, layer := range a.Layers {
+		if layer.MediaType != "" && !layer.MediaType.IsLayer() {
+			return true
+		}
+	}
 	configType := string(a.Config.MediaType)
 	return a.SchemaVersion == 2 && configType != "" && configType != "application/vnd.oci.image.config.v1+json" && configType != "application/vnd.docker.container.image.v1+json"
 }

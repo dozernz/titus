@@ -2,7 +2,10 @@ package enum
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -396,7 +399,11 @@ func openOCILayout(dir string) (v1.Image, error) {
 }
 
 func (e *DockerImageEnumerator) processLayer(ctx context.Context, layerName string, r io.Reader, callback func(content []byte, blobID types.BlobID, prov types.Provenance) error) error {
-	tr := tar.NewReader(r)
+	reader := bufio.NewReader(r)
+	prefix, _ := reader.Peek(512)
+	prefix = bytes.Clone(prefix)
+	tr := tar.NewReader(reader)
+	firstHeader := true
 	for {
 		select {
 		case <-ctx.Done():
@@ -409,8 +416,27 @@ func (e *DockerImageEnumerator) processLayer(ctx context.Context, layerName stri
 			return nil
 		}
 		if err != nil {
+			// Some legacy attestations even label JSON as a filesystem layer.
+			// Recover only complete JSON at the first header, never a damaged
+			// archive after files have already been visited.
+			trimmed := bytes.TrimSpace(prefix)
+			if firstHeader && (errors.Is(err, tar.ErrHeader) || errors.Is(err, io.ErrUnexpectedEOF)) && len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+				payload := io.MultiReader(bytes.NewReader(prefix), reader)
+				limit := e.config.MaxFileSize
+				if limit <= 0 {
+					limit = maxRegistryZIPMetadata
+				}
+				content, readErr := io.ReadAll(io.LimitReader(payload, limit+1))
+				if readErr != nil {
+					return fmt.Errorf("reading layer payload %s: %w", layerName, readErr)
+				}
+				if int64(len(content)) <= limit && json.Valid(content) {
+					return e.emitLayerFile(ctx, content, layerName, "payload.json", callback)
+				}
+			}
 			return fmt.Errorf("reading docker layer %s: %w", layerName, err)
 		}
+		firstHeader = false
 		if !isRegularTarFile(hdr) {
 			continue
 		}
