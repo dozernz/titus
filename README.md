@@ -245,6 +245,8 @@ Live `--docker-scan-all` scans reuse layers by compressed digest across tags and
 
 OCI artifacts are scanned by default in single-reference, bulk registry, and registry ZIP scans. Titus advertises the OCI artifact manifest media type and supports artifact manifests with `blobs`, OCI image manifests carrying artifact payloads, and indexes containing artifacts. It scans manifest/config metadata and payload blobs, automatically extracting supported artifact archives within the configured file-size and extraction limits. Live bulk scans reuse shared artifact payloads while preserving each tag's finding locations. Each tagged artifact counts once toward progress and `--docker-image-limit`; index children do not consume additional slots. Subject descriptors are scanned as manifest metadata; their referenced images are not downloaded implicitly. Missing blobs, authentication failures, and other retrieval errors are reported as failures.
 
+Registry tag listings can contain deleted or unavailable tags. Bulk scans warn and skip a tag when its initial manifest request returns HTTP 404 with the registry's `MANIFEST_UNKNOWN` error. `--docker-scan-all` reports the skipped count; progress and `--docker-image-limit` count attempted tags, including unavailable ones. Newest-image scans try the next available tag. An explicit single-image request still fails if its tag is missing, as do missing referenced manifests, configs, and layers.
+
 For example, this uses eight image workers, layer readers, and matching workers on an eight-core host:
 
 ```bash

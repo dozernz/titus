@@ -3,8 +3,10 @@ package enum
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
+	"net/http"
 	"regexp"
 	"runtime"
 	"slices"
@@ -15,12 +17,14 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	registrytypes "github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/praetorian-inc/titus/pkg/types"
 	"golang.org/x/sync/errgroup"
 )
 
 var (
+	errDockerTagMissing     = errors.New("registry tag manifest is unavailable")
 	dockerRepositoryPattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
 	dockerTagPattern        = regexp.MustCompile(`^\w[\w.-]{0,127}$`)
 )
@@ -192,6 +196,7 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 		}
 		return nil
 	}
+	missingTags := 0
 	for i, repo := range repositories {
 		tags, err := listTags(i, repo)
 		if err != nil {
@@ -203,6 +208,11 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 				e.progress("Tag %d/%d %s: fetching image metadata", j+1, len(tags), ref.Name())
 				src, err := pullDockerImage(ctx, e.puller, ref)
 				if err != nil {
+					if errors.Is(err, errDockerTagMissing) {
+						missingTags++
+						e.warn("Skipping unavailable tag %s: %v", ref.Name(), err)
+						continue
+					}
 					return err
 				}
 				if err := e.scanImageWithCache(ctx, ref, src, callback, cache); err != nil {
@@ -217,6 +227,9 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 		}
 		e.progress("Finished reading repository %d/%d %s", i+1, len(repositories), repo.Name())
 	}
+	if missingTags > 0 {
+		e.warn("Skipped %d unavailable tag manifests", missingTags)
+	}
 	return nil
 }
 
@@ -229,6 +242,7 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 	g.SetLimit(workers)
 	var mu sync.Mutex
 	processed := 0
+	missingTags := 0
 	completed := make([]int, len(repositories))
 	for i, repo := range repositories {
 		if len(tags[i]) == 0 {
@@ -245,17 +259,25 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 				ref := repo.Tag(tag.Name)
 				e.progress("Tag %d/%d %s: fetching image metadata", j+1, len(tags[i]), ref.Name())
 				src, err := pullDockerImage(scanCtx, e.puller, ref)
-				if err != nil {
+				missing := errors.Is(err, errDockerTagMissing)
+				if err != nil && !missing {
 					return err
 				}
-				if err := e.scanImageWithCache(scanCtx, ref, src, callback, cache); err != nil {
+				if missing {
+					e.warn("Skipping unavailable tag %s: %v", ref.Name(), err)
+				} else if err := e.scanImageWithCache(scanCtx, ref, src, callback, cache); err != nil {
 					return err
 				}
 				mu.Lock()
 				defer mu.Unlock()
 				processed++
 				completed[i]++
-				e.progress("Finished reading tag %d/%d %s", j+1, len(tags[i]), ref.Name())
+				if missing {
+					missingTags++
+					e.progress("Skipped unavailable tag %d/%d %s", j+1, len(tags[i]), ref.Name())
+				} else {
+					e.progress("Finished reading tag %d/%d %s", j+1, len(tags[i]), ref.Name())
+				}
 				e.progress("%d/%d images processed", processed, total)
 				if completed[i] == len(tags[i]) {
 					e.progress("Finished reading repository %d/%d %s", i+1, len(repositories), repo.Name())
@@ -266,6 +288,9 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 	}
 	if err := g.Wait(); err != nil {
 		return err
+	}
+	if missingTags > 0 {
+		e.warn("Scanned %d images; skipped %d unavailable tag manifests", processed-missingTags, missingTags)
 	}
 	return ctx.Err()
 }
@@ -399,6 +424,7 @@ func (e *DockerRegistryEnumerator) tags(ctx context.Context, repo name.Repositor
 func (e *DockerRegistryEnumerator) scanNewestTag(ctx context.Context, repo name.Repository, tags []DockerTag, callback blobCallback) error {
 	var best DockerTag
 	var bestImage *imageSource
+	candidates := make([]DockerTag, 0, len(tags))
 	for i, tag := range tags {
 		ref := repo.Tag(tag.Name)
 		e.progress("Checking tag %d/%d %s for newest image", i+1, len(tags), ref.Name())
@@ -407,32 +433,62 @@ func (e *DockerRegistryEnumerator) scanNewestTag(ctx context.Context, repo name.
 			var err error
 			src, tag.Timestamp, err = e.datedImage(ctx, ref)
 			if err != nil {
+				if errors.Is(err, errDockerTagMissing) {
+					e.warn("Skipping unavailable tag %s: %v", ref.Name(), err)
+					continue
+				}
 				return err
 			}
 		}
-		// Tags are sorted by name. Prefer latest only when dates are equal
-		// or missing, otherwise keep the first name for a stable tie-break.
-		if best.Name == "" || tag.Timestamp.After(best.Timestamp) ||
-			(tag.Timestamp.Equal(best.Timestamp) && tag.Name == "latest") {
+		candidates = append(candidates, tag)
+		if best.Name == "" || tag.Timestamp.After(best.Timestamp) || (tag.Timestamp.Equal(best.Timestamp) && tag.Name == "latest") {
 			best, bestImage = tag, src
 		}
 	}
-	ref := repo.Tag(best.Name)
-	e.progress("Selected newest tag %s", ref.Name())
-	if bestImage == nil {
-		var err error
-		bestImage, err = pullDockerImage(ctx, e.puller, ref)
-		if err != nil {
-			return err
+	// Rank once, then try surviving tags iteratively. Hub timestamps can select
+	// a deleted tag without fetching its manifest during the ranking pass.
+	slices.SortFunc(candidates, func(a, b DockerTag) int {
+		if order := b.Timestamp.Compare(a.Timestamp); order != 0 {
+			return order
 		}
+		if a.Name == b.Name {
+			return 0
+		}
+		if a.Name == "latest" {
+			return -1
+		}
+		if b.Name == "latest" {
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	for _, tag := range candidates {
+		ref := repo.Tag(tag.Name)
+		src := bestImage
+		if tag.Name != best.Name {
+			src = nil
+		}
+		if src == nil {
+			var err error
+			src, err = pullDockerImage(ctx, e.puller, ref)
+			if err != nil {
+				if errors.Is(err, errDockerTagMissing) {
+					e.warn("Skipping unavailable tag %s: %v", ref.Name(), err)
+					continue
+				}
+				return err
+			}
+		}
+		e.progress("Selected newest tag %s", ref.Name())
+		return e.scanImage(ctx, ref, src, callback)
 	}
-	return e.scanImage(ctx, ref, bestImage, callback)
+	return nil
 }
 
 func (e *DockerRegistryEnumerator) datedImage(ctx context.Context, ref name.Tag) (*imageSource, time.Time, error) {
 	desc, err := e.puller.Get(ctx, ref)
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("fetching manifest for %s: %w", ref, err)
+		return nil, time.Time{}, fmt.Errorf("fetching manifest for %s: %w", ref, dockerTagManifestError(ref, err))
 	}
 	src, err := dockerDescriptorImage(desc)
 	if err != nil {
@@ -469,7 +525,7 @@ func (e *DockerRegistryEnumerator) scanImageWithCache(ctx context.Context, ref n
 func pullDockerImage(ctx context.Context, puller *remote.Puller, ref name.Reference) (*imageSource, error) {
 	desc, err := puller.Get(ctx, ref)
 	if err != nil {
-		return nil, fmt.Errorf("pulling image %q: %w", ref, err)
+		return nil, fmt.Errorf("pulling image %q: %w", ref, dockerTagManifestError(ref, err))
 	}
 	src, err := dockerDescriptorImage(desc)
 	if err != nil {
@@ -477,6 +533,30 @@ func pullDockerImage(ctx context.Context, puller *remote.Puller, ref name.Refere
 	}
 	src.Puller, src.Reference = puller, ref
 	return src, nil
+}
+
+// Only an explicit registry error for a tag's initial manifest GET is stale
+// inventory. Missing index children, configs, or layers must remain fatal.
+func dockerTagManifestError(ref name.Reference, err error) error {
+	if _, ok := ref.(name.Tag); !ok {
+		return err
+	}
+	var response *transport.Error
+	if !errors.As(err, &response) || response.StatusCode != http.StatusNotFound || len(response.Errors) == 0 {
+		return err
+	}
+	for _, diagnostic := range response.Errors {
+		if diagnostic.Code != transport.ManifestUnknownErrorCode {
+			return err
+		}
+		// Some registries misuse MANIFEST_UNKNOWN for failed artifact content
+		// negotiation. That is a retrieval failure, not a missing tag.
+		message := strings.ToLower(diagnostic.Message)
+		if strings.Contains(message, "accept header") || strings.Contains(message, "oci artifact") {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: %w", errDockerTagMissing, err)
 }
 
 func dockerDescriptorImage(desc *remote.Descriptor) (*imageSource, error) {
