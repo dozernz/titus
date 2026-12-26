@@ -14,6 +14,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	registrytypes "github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/praetorian-inc/titus/pkg/types"
 )
 
 var (
@@ -114,6 +115,17 @@ func (e *DockerRegistryEnumerator) ListRepositories(ctx context.Context) ([]name
 }
 
 func (e *DockerRegistryEnumerator) Enumerate(ctx context.Context, callback blobCallback) error {
+	return e.EnumerateWithDuplicates(ctx, callback, nil)
+}
+
+// EnumerateWithDuplicates reuses layers across a registry-wide all-tags scan.
+// repeated records additional image locations without requesting content again.
+// Like registry ZIP scans, reuse retains file IDs and locations, not file bytes.
+func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, callback blobCallback, repeated func(types.BlobID, int64, types.Provenance) error) error {
+	var cache *dockerRegistryLayerCache
+	if e.ScanAllTags && repeated != nil {
+		cache = &dockerRegistryLayerCache{layers: make(map[v1.Hash]*dockerRegistryLayer), repeated: repeated}
+	}
 	e.progress("Listing repositories on %s", e.registry.Name())
 	repositories, err := e.ListRepositories(ctx)
 	if err != nil {
@@ -121,13 +133,42 @@ func (e *DockerRegistryEnumerator) Enumerate(ctx context.Context, callback blobC
 	}
 	allTags := e.repository != nil || e.ScanAllTags
 	e.progress("Found %d repositories", len(repositories))
-	for i, repo := range repositories {
+	listTags := func(i int, repo name.Repository) ([]DockerTag, error) {
 		e.progress("Repository %d/%d %s: listing tags", i+1, len(repositories), repo.Name())
 		tags, err := e.tags(ctx, repo, !allTags)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		e.progress("Repository %d/%d %s: found %d tags", i+1, len(repositories), repo.Name(), len(tags))
+		return tags, nil
+	}
+	// Inventory all tags once so the overall denominator stays fixed while
+	// scanning. Other modes continue listing tags as each repository is read.
+	var repositoryTags [][]DockerTag
+	var totalImages, processedImages int
+	if e.ScanAllTags {
+		repositoryTags = make([][]DockerTag, len(repositories))
+		for i, repo := range repositories {
+			tags, err := listTags(i, repo)
+			if err != nil {
+				return err
+			}
+			repositoryTags[i] = tags
+			totalImages += len(tags)
+		}
+		e.progress("%d/%d images processed", processedImages, totalImages)
+	}
+	for i, repo := range repositories {
+		var tags []DockerTag
+		if e.ScanAllTags {
+			tags = repositoryTags[i]
+		} else {
+			var err error
+			tags, err = listTags(i, repo)
+			if err != nil {
+				return err
+			}
+		}
 		if allTags {
 			for j, tag := range tags {
 				ref := repo.Tag(tag.Name)
@@ -136,10 +177,14 @@ func (e *DockerRegistryEnumerator) Enumerate(ctx context.Context, callback blobC
 				if err != nil {
 					return err
 				}
-				if err := e.scanImage(ctx, ref, src, callback); err != nil {
+				if err := e.scanImageWithCache(ctx, ref, src, callback, cache); err != nil {
 					return err
 				}
 				e.progress("Finished reading tag %d/%d %s", j+1, len(tags), ref.Name())
+				if e.ScanAllTags {
+					processedImages++
+					e.progress("%d/%d images processed", processedImages, totalImages)
+				}
 			}
 		} else if len(tags) > 0 {
 			if err := e.scanNewestTag(ctx, repo, tags, callback); err != nil {
@@ -147,6 +192,9 @@ func (e *DockerRegistryEnumerator) Enumerate(ctx context.Context, callback blobC
 			}
 		}
 		e.progress("Finished reading repository %d/%d %s", i+1, len(repositories), repo.Name())
+	}
+	if cache != nil {
+		e.progress("Reused %d layer references from this scan", cache.reusedLayers)
 	}
 	return nil
 }
@@ -275,9 +323,19 @@ func (e *DockerRegistryEnumerator) datedImage(ctx context.Context, ref name.Tag)
 }
 
 func (e *DockerRegistryEnumerator) scanImage(ctx context.Context, ref name.Tag, src *imageSource, callback blobCallback) error {
+	return e.scanImageWithCache(ctx, ref, src, callback, nil)
+}
+
+func (e *DockerRegistryEnumerator) scanImageWithCache(ctx context.Context, ref name.Tag, src *imageSource, callback blobCallback, cache *dockerRegistryLayerCache) error {
 	e.progress("Reading image %s: metadata and layer contents", ref.Name())
 	image := NewDockerImageEnumerator(ref.Name(), e.config)
-	if err := image.enumerateImage(ctx, src, callback); err != nil {
+	var err error
+	if cache == nil {
+		err = image.enumerateImage(ctx, src, callback)
+	} else {
+		err = cache.scanImage(ctx, image, src, callback)
+	}
+	if err != nil {
 		return fmt.Errorf("scanning Docker image %s: %w", ref, err)
 	}
 	e.progress("Finished reading image %s", ref.Name())

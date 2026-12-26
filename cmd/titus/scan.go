@@ -479,6 +479,9 @@ func runScan(cmd *cobra.Command, args []string) error {
 		if len(registryZIPs) > 0 {
 			return dockerEnumerator.EnumerateRegistryZIPs(ctx, registryZIPs, visit, recordDuplicate)
 		}
+		if registry, ok := enumerator.(*enum.DockerRegistryEnumerator); ok && scanDockerScanAll {
+			return registry.EnumerateWithDuplicates(ctx, visit, recordDuplicate)
+		}
 		return enumerator.Enumerate(ctx, visit)
 	})
 

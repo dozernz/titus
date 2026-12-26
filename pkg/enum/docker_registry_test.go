@@ -100,6 +100,16 @@ func TestDockerRegistryEnumeration(t *testing.T) {
 	}, dockerTestLayerContents(t, registry))
 	require.Contains(t, progress, "Tag 2/2 "+host+"/team/modern:latest: fetching image metadata")
 	require.Contains(t, progress, "Finished reading tag 2/2 "+host+"/team/modern:latest")
+	var imageProgress []string
+	for _, message := range progress {
+		if strings.HasSuffix(message, " images processed") {
+			imageProgress = append(imageProgress, message)
+		}
+	}
+	require.Equal(t, []string{
+		"0/4 images processed", "1/4 images processed", "2/4 images processed",
+		"3/4 images processed", "4/4 images processed",
+	}, imageProgress)
 
 	allTags, err := NewDockerRegistryEnumerator(host+"/team/legacy:stable", true, &plainHTTP, Config{})
 	require.NoError(t, err)
@@ -129,6 +139,33 @@ func TestDockerRegistryEnumeration(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []string{"team/modern:latest"}, hubLayers)
+
+	t.Run("failed image does not advance overall progress", func(t *testing.T) {
+		route := "/v2/team/modern/manifests/edge"
+		response := routes[route]
+		delete(routes, route)
+		t.Cleanup(func() { routes[route] = response })
+		progress = nil
+		err := registry.Enumerate(t.Context(), func([]byte, types.BlobID, types.Provenance) error { return nil })
+		require.Error(t, err)
+		require.Contains(t, progress, "2/4 images processed")
+		require.NotContains(t, progress, "3/4 images processed")
+		require.NotContains(t, progress, "4/4 images processed")
+	})
+	t.Run("empty registry", func(t *testing.T) {
+		route := "/v2/_catalog"
+		response := routes[route]
+		routes[route] = dockerTestResponse{body: []byte(`{"repositories":[]}`)}
+		page := routes[route+"?page=2"]
+		routes[route+"?page=2"] = dockerTestResponse{body: []byte(`{"repositories":[]}`)}
+		t.Cleanup(func() {
+			routes[route] = response
+			routes[route+"?page=2"] = page
+		})
+		progress = nil
+		require.Empty(t, dockerTestLayerContents(t, registry))
+		require.Contains(t, progress, "0/0 images processed")
+	})
 }
 
 func dockerTestLayerContents(t *testing.T, enumerator Enumerator) []string {
