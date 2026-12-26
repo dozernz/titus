@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	registrytypes "github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/praetorian-inc/titus/pkg/types"
+	"golang.org/x/sync/errgroup"
 )
 
 var (
@@ -147,13 +149,11 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 	var repositoryTags [][]DockerTag
 	var totalImages, processedImages int
 	if e.ScanAllTags {
-		repositoryTags = make([][]DockerTag, len(repositories))
-		for i, repo := range repositories {
-			tags, err := listTags(i, repo)
-			if err != nil {
-				return err
-			}
-			repositoryTags[i] = tags
+		repositoryTags, err = e.inventoryTags(ctx, repositories)
+		if err != nil {
+			return err
+		}
+		for _, tags := range repositoryTags {
 			totalImages += len(tags)
 		}
 		e.progress("%d/%d images processed", processedImages, totalImages)
@@ -197,6 +197,46 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 		e.progress("Reused %d layer references from this scan", cache.reusedLayers)
 	}
 	return nil
+}
+
+// Repository pagination remains sequential, but independent repositories can
+// list their tags concurrently. Keep results in repository order for scanning.
+const dockerTagInventoryWorkers = 8
+
+func (e *DockerRegistryEnumerator) inventoryTags(ctx context.Context, repositories []name.Repository) ([][]DockerTag, error) {
+	tags := make([][]DockerTag, len(repositories))
+	g, inventoryCtx := errgroup.WithContext(ctx)
+	g.SetLimit(dockerTagInventoryWorkers)
+	var mu sync.Mutex
+	completed := 0
+	for i, repo := range repositories {
+		g.Go(func() error {
+			if err := inventoryCtx.Err(); err != nil {
+				return err
+			}
+			mu.Lock()
+			e.progress("Repository %d/%d %s: listing tags", i+1, len(repositories), repo.Name())
+			mu.Unlock()
+			entries, err := e.tags(inventoryCtx, repo, false)
+			if err != nil {
+				return err
+			}
+			tags[i] = entries
+			mu.Lock()
+			completed++
+			e.progress("Repository %d/%d %s: found %d tags", i+1, len(repositories), repo.Name(), len(entries))
+			e.progress("Listed tags for %d/%d repositories", completed, len(repositories))
+			mu.Unlock()
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return tags, nil
 }
 
 func (e *DockerRegistryEnumerator) progress(format string, args ...any) {

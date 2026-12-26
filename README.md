@@ -233,6 +233,8 @@ Bulk scans (`--docker-scan-all`, `--docker-all-images`, and `--docker-all-tags`)
 
 For live registries, `--docker-scan-all` first inventories tags across all repositories, then reports an overall `N/M images processed` count as each tagged image finishes being read. Tags count separately even when they reference the same image. Images are read sequentially; layers within an image use `--readers` parallel readers and content matching uses `--workers` parallel workers (both default to the CPU count).
 
+Tag inventory lists up to eight repositories concurrently and reports `Listed tags for N/M repositories`. Registry catalog pagination and pagination within each repository remain sequential.
+
 Live `--docker-scan-all` scans reuse layers by compressed digest across tags and repositories within the same run. Shared layers are downloaded and read once; their file IDs and paths are reused to record every image location without retaining layer contents in memory. Each image's manifest and config are still scanned. This cache is separate from `--incremental` and is rebuilt on each run.
 
 Authentication uses your existing Docker / Podman config (`~/.docker/config.json`, `${XDG_RUNTIME_DIR}/containers/auth.json`). Private registries that need a fresh login should first be authenticated with `docker login` (or `podman login`, or `crane auth login`) — titus does not prompt for credentials.
