@@ -19,6 +19,7 @@ type dockerRegistryLayer struct {
 
 type dockerRegistryLayerCache struct {
 	layers       map[v1.Hash]*dockerRegistryLayer
+	artifacts    map[string]*dockerRegistryLayer
 	mu           sync.Mutex
 	readers      chan struct{}
 	repeated     func(types.BlobID, int64, types.Provenance) error
@@ -31,10 +32,13 @@ func newDockerRegistryLayerCache(config Config, repeated func(types.BlobID, int6
 	if readers <= 0 {
 		readers = runtime.NumCPU()
 	}
-	return &dockerRegistryLayerCache{layers: make(map[v1.Hash]*dockerRegistryLayer), readers: make(chan struct{}, readers), repeated: repeated, keep: keep}
+	return &dockerRegistryLayerCache{layers: make(map[v1.Hash]*dockerRegistryLayer), artifacts: make(map[string]*dockerRegistryLayer), readers: make(chan struct{}, readers), repeated: repeated, keep: keep}
 }
 
 func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerImageEnumerator, src *imageSource, callback blobCallback) error {
+	if src.Artifact != nil {
+		return image.scanArtifact(ctx, src, callback, c, 0)
+	}
 	if err := image.emitImageMetadata(ctx, src, callback); err != nil {
 		return err
 	}

@@ -201,8 +201,10 @@ func indexDockerRegistryZIP(ctx context.Context, entries []*zip.File) (*dockerRe
 
 type registryZIPManifest struct {
 	v1.Manifest
-	Manifests []v1.Descriptor `json:"manifests"`
-	FSLayers  []struct {
+	ArtifactType string          `json:"artifactType"`
+	Blobs        []v1.Descriptor `json:"blobs"`
+	Manifests    []v1.Descriptor `json:"manifests"`
+	FSLayers     []struct {
 		BlobSum v1.Hash `json:"blobSum"`
 	} `json:"fsLayers"`
 }
@@ -261,6 +263,35 @@ func (a *dockerRegistryZIP) scanManifest(ctx context.Context, image *DockerImage
 	manifest, err := a.scanMetadata(ctx, image, digest, dir, "manifest.json", callback)
 	if err != nil {
 		return fmt.Errorf("reading manifest: %w", err)
+	}
+	artifact := dockerArtifact{MediaType: string(manifest.MediaType), ArtifactType: manifest.ArtifactType, Config: manifest.Config}
+	if artifact.isArtifact() {
+		if manifest.Config.Digest != (v1.Hash{}) {
+			if _, err := a.scanMetadata(ctx, image, manifest.Config.Digest, dir, "config.json", callback); err != nil {
+				return err
+			}
+		}
+		for _, d := range append(append([]v1.Descriptor{}, manifest.Blobs...), manifest.Layers...) {
+			entry := a.blobs[d.Digest]
+			if entry == nil {
+				return fmt.Errorf("artifact blob %s is missing from archive", d.Digest)
+			}
+			limit := image.config.MaxFileSize
+			if limit > 0 && entry.UncompressedSize64 > uint64(limit) {
+				continue
+			}
+			if limit <= 0 {
+				limit = int64(entry.UncompressedSize64)
+			}
+			raw, err := readRegistryZIPEntry(entry, limit)
+			if err != nil {
+				return err
+			}
+			if err := image.emitArtifactBlob(ctx, raw, path.Join(dir, "blobs", d.Digest.String()), d, callback); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	switch {
 	case manifest.SchemaVersion == 1:

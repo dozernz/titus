@@ -43,6 +43,9 @@ type imageSource struct {
 	Image          v1.Image
 	ParallelLayers bool
 	Schema1        bool
+	Artifact       *dockerArtifact
+	Puller         *remote.Puller
+	Reference      name.Reference
 }
 
 // DockerImageEnumerator enumerates scan blobs from a Docker / OCI image.
@@ -102,6 +105,9 @@ func (e *DockerImageEnumerator) Enumerate(ctx context.Context, callback func(con
 }
 
 func (e *DockerImageEnumerator) enumerateImage(ctx context.Context, src *imageSource, callback blobCallback) error {
+	if src.Artifact != nil {
+		return e.scanArtifact(ctx, src, callback, nil, 0)
+	}
 	if err := e.emitImageMetadata(ctx, src, callback); err != nil {
 		return err
 	}
@@ -296,6 +302,7 @@ func newDockerPuller(registry name.Registry, tls *bool) (*remote.Puller, error) 
 		return nil, err
 	}
 	opts := []remote.Option{
+		remote.WithTransport(artifactAcceptTransport{next: remote.DefaultTransport}),
 		remote.WithAuthFromKeychain(authn.DefaultKeychain),
 		remote.WithUserAgent(userAgent()),
 		remote.WithRetryBackoff(remote.Backoff{
@@ -314,7 +321,7 @@ func newDockerPuller(registry name.Registry, tls *bool) (*remote.Puller, error) 
 		opts = append(opts, remote.WithTransport(registrySchemeTransport{
 			scheme:   scheme,
 			registry: registry.RegistryStr(),
-			next:     remote.DefaultTransport,
+			next:     artifactAcceptTransport{next: remote.DefaultTransport},
 		}))
 	}
 	return remote.NewPuller(opts...)

@@ -3,10 +3,8 @@ package enum
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"mime"
-	"net/http"
 	"regexp"
 	"runtime"
 	"slices"
@@ -17,14 +15,12 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
-	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	registrytypes "github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/praetorian-inc/titus/pkg/types"
 	"golang.org/x/sync/errgroup"
 )
 
 var (
-	errDockerArtifact       = errors.New("tag references an OCI artifact")
 	dockerRepositoryPattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
 	dockerTagPattern        = regexp.MustCompile(`^\w[\w.-]{0,127}$`)
 )
@@ -36,7 +32,7 @@ type DockerRegistryEnumerator struct {
 
 	// ProgressFunc receives repository, tag, and image enumeration progress.
 	ProgressFunc func(string, ...any)
-	// WarnFunc reports tags skipped because they reference OCI artifacts.
+	// WarnFunc receives registry scan diagnostics.
 	WarnFunc func(string, ...any)
 	// ImageWorkers bounds concurrent images in a registry-wide all-tags scan
 	// (zero uses the CPU count). Layer readers are shared across those images.
@@ -207,10 +203,6 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 				e.progress("Tag %d/%d %s: fetching image metadata", j+1, len(tags), ref.Name())
 				src, err := pullDockerImage(ctx, e.puller, ref)
 				if err != nil {
-					if errors.Is(err, errDockerArtifact) {
-						e.warn("Skipping OCI artifact tag %s: %v", ref.Name(), err)
-						continue
-					}
 					return err
 				}
 				if err := e.scanImageWithCache(ctx, ref, src, callback, cache); err != nil {
@@ -237,7 +229,6 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 	g.SetLimit(workers)
 	var mu sync.Mutex
 	processed := 0
-	skipped := 0
 	completed := make([]int, len(repositories))
 	for i, repo := range repositories {
 		if len(tags[i]) == 0 {
@@ -254,27 +245,17 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 				ref := repo.Tag(tag.Name)
 				e.progress("Tag %d/%d %s: fetching image metadata", j+1, len(tags[i]), ref.Name())
 				src, err := pullDockerImage(scanCtx, e.puller, ref)
-				artifact := errors.Is(err, errDockerArtifact)
-				if err != nil && !artifact {
+				if err != nil {
 					return err
 				}
-				if artifact {
-					e.warn("Skipping OCI artifact tag %s: %v", ref.Name(), err)
-				} else {
-					if err := e.scanImageWithCache(scanCtx, ref, src, callback, cache); err != nil {
-						return err
-					}
+				if err := e.scanImageWithCache(scanCtx, ref, src, callback, cache); err != nil {
+					return err
 				}
 				mu.Lock()
 				defer mu.Unlock()
 				processed++
 				completed[i]++
-				if artifact {
-					skipped++
-					e.progress("Skipped artifact tag %d/%d %s", j+1, len(tags[i]), ref.Name())
-				} else {
-					e.progress("Finished reading tag %d/%d %s", j+1, len(tags[i]), ref.Name())
-				}
+				e.progress("Finished reading tag %d/%d %s", j+1, len(tags[i]), ref.Name())
 				e.progress("%d/%d images processed", processed, total)
 				if completed[i] == len(tags[i]) {
 					e.progress("Finished reading repository %d/%d %s", i+1, len(repositories), repo.Name())
@@ -285,9 +266,6 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 	}
 	if err := g.Wait(); err != nil {
 		return err
-	}
-	if skipped > 0 {
-		e.warn("Scanned %d images; skipped %d OCI artifact tags", processed-skipped, skipped)
 	}
 	return ctx.Err()
 }
@@ -460,6 +438,7 @@ func (e *DockerRegistryEnumerator) datedImage(ctx context.Context, ref name.Tag)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("opening image %s: %w", ref, err)
 	}
+	src.Puller, src.Reference = e.puller, ref
 	timestamp, err := dockerTagCreated(src, desc.Manifest)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("reading creation date for %s: %w", ref, err)
@@ -490,51 +469,30 @@ func (e *DockerRegistryEnumerator) scanImageWithCache(ctx context.Context, ref n
 func pullDockerImage(ctx context.Context, puller *remote.Puller, ref name.Reference) (*imageSource, error) {
 	desc, err := puller.Get(ctx, ref)
 	if err != nil {
-		if isDockerArtifactResponse(err) {
-			err = fmt.Errorf("%w: %w", errDockerArtifact, err)
-		}
 		return nil, fmt.Errorf("pulling image %q: %w", ref, err)
 	}
 	src, err := dockerDescriptorImage(desc)
 	if err != nil {
 		return nil, fmt.Errorf("opening image %q: %w", ref, err)
 	}
+	src.Puller, src.Reference = puller, ref
 	return src, nil
-}
-
-// Some registries reject artifact manifests during Accept negotiation rather
-// than returning their media type. Match the structured diagnostic narrowly:
-// an ordinary missing manifest, authorization error, or 5xx is still an error.
-func isDockerArtifactResponse(err error) bool {
-	var response *transport.Error
-	if !errors.As(err, &response) {
-		return false
-	}
-	switch response.StatusCode {
-	case http.StatusBadRequest, http.StatusNotFound, http.StatusNotAcceptable, http.StatusUnsupportedMediaType:
-	default:
-		return false
-	}
-	for _, diagnostic := range response.Errors {
-		if diagnostic.Code != transport.ManifestUnknownErrorCode || !strings.Contains(strings.ToLower(diagnostic.Message), "oci artifact") {
-			return false
-		}
-	}
-	return len(response.Errors) > 0
 }
 
 func dockerDescriptorImage(desc *remote.Descriptor) (*imageSource, error) {
 	if mediaType, _, err := mime.ParseMediaType(string(desc.MediaType)); err == nil {
 		desc.MediaType = registrytypes.MediaType(mediaType)
 	}
-	var artifact struct {
-		MediaType    string `json:"mediaType"`
-		ArtifactType string `json:"artifactType"`
+	var artifact dockerArtifact
+	if err := json.Unmarshal(desc.Manifest, &artifact); err != nil {
+		return nil, err
 	}
-	_ = json.Unmarshal(desc.Manifest, &artifact)
-	const artifactManifest = "application/vnd.oci.artifact.manifest.v1+json"
-	if string(desc.MediaType) == artifactManifest || artifact.MediaType == artifactManifest || artifact.ArtifactType != "" {
-		return nil, errDockerArtifact
+	if artifact.MediaType == "" {
+		artifact.MediaType = string(desc.MediaType)
+	}
+	if artifact.isArtifact() || artifact.isArtifactIndex() {
+		artifact.Raw = desc.Manifest
+		return &imageSource{Artifact: &artifact, ParallelLayers: true}, nil
 	}
 	schema1 := desc.MediaType.IsSchema1()
 	if !schema1 && !desc.MediaType.IsImage() && !desc.MediaType.IsIndex() {
@@ -597,6 +555,12 @@ func dockerSchema1History(manifest []byte) ([]schema1HistoryEntry, error) {
 }
 
 func dockerTagCreated(src *imageSource, manifest []byte) (time.Time, error) {
+	if src.Artifact != nil {
+		if created := src.Artifact.Annotations["org.opencontainers.image.created"]; created != "" {
+			return time.Parse(time.RFC3339Nano, created)
+		}
+		return time.Time{}, nil
+	}
 	if src.Schema1 {
 		history, err := dockerSchema1History(manifest)
 		if err != nil || len(history) == 0 {
