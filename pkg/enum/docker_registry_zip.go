@@ -47,6 +47,11 @@ type dockerRegistryZIP struct {
 // repeated callback records another location for content already delivered to
 // callback. The cache retains locations and metadata structure, not file bytes.
 func (e *DockerImageEnumerator) EnumerateRegistryZIPs(ctx context.Context, filenames []string, callback blobCallback, repeated func(types.BlobID, int64, types.Provenance) error) error {
+	var budget *int
+	if e.RegistryImageLimit > 0 {
+		remaining := e.RegistryImageLimit
+		budget = &remaining
+	}
 	var cache *registryZIPCache
 	if repeated != nil {
 		cache = &registryZIPCache{
@@ -56,10 +61,13 @@ func (e *DockerImageEnumerator) EnumerateRegistryZIPs(ctx context.Context, filen
 		}
 	}
 	for i, filename := range filenames {
+		if budget != nil && *budget == 0 {
+			break
+		}
 		if len(filenames) > 1 && e.ProgressFunc != nil {
 			e.ProgressFunc("Registry ZIP %d/%d", i+1, len(filenames))
 		}
-		if err := e.enumerateRegistryZIP(ctx, filename, callback, cache); err != nil {
+		if err := e.enumerateRegistryZIP(ctx, filename, callback, cache, budget); err != nil {
 			return err
 		}
 	}
@@ -69,7 +77,7 @@ func (e *DockerImageEnumerator) EnumerateRegistryZIPs(ctx context.Context, filen
 	return nil
 }
 
-func (e *DockerImageEnumerator) enumerateRegistryZIP(ctx context.Context, filename string, callback blobCallback, cache *registryZIPCache) error {
+func (e *DockerImageEnumerator) enumerateRegistryZIP(ctx context.Context, filename string, callback blobCallback, cache *registryZIPCache, budget *int) error {
 	if e.ProgressFunc != nil {
 		e.ProgressFunc("Opening registry ZIP %s", filepath.Base(filename))
 	}
@@ -97,6 +105,9 @@ func (e *DockerImageEnumerator) enumerateRegistryZIP(ctx context.Context, filena
 	if e.ProgressFunc != nil {
 		e.ProgressFunc("Registry ZIP contains %d tagged images across %d repositories", len(tags), len(repositories))
 	}
+	if budget != nil && len(tags) > *budget {
+		tags = tags[:*budget]
+	}
 	for i, tag := range tags {
 		link, err := readRegistryZIPEntry(archive.tags[tag], 256)
 		if err != nil {
@@ -116,6 +127,9 @@ func (e *DockerImageEnumerator) enumerateRegistryZIP(ctx context.Context, filena
 		}
 		if e.ProgressFunc != nil {
 			e.ProgressFunc("Finished reading image %d/%d %s", i+1, len(tags), tag)
+		}
+		if budget != nil {
+			*budget -= 1
 		}
 	}
 	return nil

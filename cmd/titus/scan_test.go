@@ -186,6 +186,18 @@ func TestScanCommand_DockerRegistryZIP(t *testing.T) {
 			}
 		})
 	}
+	t.Run("image limit across ZIPs", func(t *testing.T) {
+		oldAll, oldLimit := scanDockerScanAll, scanDockerImageLimit
+		t.Cleanup(func() { scanDockerScanAll, scanDockerImageLimit = oldAll, oldLimit })
+		scanDockerScanAll, scanDockerImageLimit = true, 1
+		out := scanForTest(t, filename, ":memory:", "json", false, second)
+		matches := scanJSONMatches(t, out)
+		require.NotEmpty(t, matches)
+		for _, match := range matches {
+			require.Len(t, match.Locations, 1)
+		}
+		require.NotContains(t, string(out), "Other Registry.zip")
+	})
 }
 
 func TestDockerProgressFunc(t *testing.T) {

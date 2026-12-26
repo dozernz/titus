@@ -52,6 +52,8 @@ type DockerImageEnumerator struct {
 	// RegistryTLS selects HTTPS (true) or plain HTTP (false) for registry pulls.
 	// Nil uses the registry client's automatic protocol selection.
 	RegistryTLS *bool
+	// RegistryImageLimit limits tagged images across registry ZIPs (0 = unlimited).
+	RegistryImageLimit int
 
 	// WarnFunc receives warnings about unavailable foreign layers in a registry ZIP.
 	WarnFunc func(string, ...any)
@@ -88,7 +90,7 @@ func (e *DockerImageEnumerator) Enumerate(ctx context.Context, callback func(con
 	openFn := e.openFunc
 	if openFn == nil {
 		if IsLocalDockerRegistryZIP(e.Image) {
-			return e.enumerateRegistryZIP(ctx, e.Image, callback, nil)
+			return e.EnumerateRegistryZIPs(ctx, []string{e.Image}, callback, nil)
 		}
 		openFn = e.openImage
 	}

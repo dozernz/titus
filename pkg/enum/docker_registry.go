@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"mime"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -31,6 +32,16 @@ type DockerRegistryEnumerator struct {
 
 	// ProgressFunc receives repository, tag, and image enumeration progress.
 	ProgressFunc func(string, ...any)
+	// ImageWorkers bounds concurrent images in a registry-wide all-tags scan
+	// (zero uses the CPU count). Layer readers are shared across those images.
+	ImageWorkers int
+	// ImageLimit caps tagged images selected in repository/tag name order.
+	// Zero scans every tag. The limit applies before scheduling image workers.
+	ImageLimit int
+	// KeepLayerBlob optionally omits clean files from shared-layer replay after
+	// their first scan. It must wait for any queued matching work to finish.
+	KeepLayerBlob func(context.Context, types.BlobID) (bool, error)
+	progressMu    sync.Mutex
 
 	puller       *remote.Puller
 	registry     name.Registry
@@ -126,7 +137,7 @@ func (e *DockerRegistryEnumerator) Enumerate(ctx context.Context, callback blobC
 func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, callback blobCallback, repeated func(types.BlobID, int64, types.Provenance) error) error {
 	var cache *dockerRegistryLayerCache
 	if e.ScanAllTags && repeated != nil {
-		cache = &dockerRegistryLayerCache{layers: make(map[v1.Hash]*dockerRegistryLayer), repeated: repeated}
+		cache = newDockerRegistryLayerCache(e.config, repeated, e.KeepLayerBlob)
 	}
 	e.progress("Listing repositories on %s", e.registry.Name())
 	repositories, err := e.ListRepositories(ctx)
@@ -147,7 +158,7 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 	// Inventory all tags once so the overall denominator stays fixed while
 	// scanning. Other modes continue listing tags as each repository is read.
 	var repositoryTags [][]DockerTag
-	var totalImages, processedImages int
+	var totalImages int
 	if e.ScanAllTags {
 		repositoryTags, err = e.inventoryTags(ctx, repositories)
 		if err != nil {
@@ -156,18 +167,33 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 		for _, tags := range repositoryTags {
 			totalImages += len(tags)
 		}
-		e.progress("%d/%d images processed", processedImages, totalImages)
+		if e.ImageLimit > 0 && totalImages > e.ImageLimit {
+			e.progress("Limiting scan to %d of %d tagged images", e.ImageLimit, totalImages)
+			remaining := e.ImageLimit
+			for i, tags := range repositoryTags {
+				if len(tags) >= remaining {
+					repositoryTags[i] = tags[:remaining]
+					repositoryTags = repositoryTags[:i+1]
+					repositories = repositories[:i+1]
+					break
+				}
+				remaining -= len(tags)
+			}
+			totalImages = e.ImageLimit
+		}
+		e.progress("0/%d images processed", totalImages)
+		if err := e.scanAllImages(ctx, repositories, repositoryTags, totalImages, callback, cache); err != nil {
+			return err
+		}
+		if cache != nil {
+			e.progress("Reused %d layer references from this scan", cache.reusedLayers.Load())
+		}
+		return nil
 	}
 	for i, repo := range repositories {
-		var tags []DockerTag
-		if e.ScanAllTags {
-			tags = repositoryTags[i]
-		} else {
-			var err error
-			tags, err = listTags(i, repo)
-			if err != nil {
-				return err
-			}
+		tags, err := listTags(i, repo)
+		if err != nil {
+			return err
 		}
 		if allTags {
 			for j, tag := range tags {
@@ -181,10 +207,6 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 					return err
 				}
 				e.progress("Finished reading tag %d/%d %s", j+1, len(tags), ref.Name())
-				if e.ScanAllTags {
-					processedImages++
-					e.progress("%d/%d images processed", processedImages, totalImages)
-				}
 			}
 		} else if len(tags) > 0 {
 			if err := e.scanNewestTag(ctx, repo, tags, callback); err != nil {
@@ -193,10 +215,57 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 		}
 		e.progress("Finished reading repository %d/%d %s", i+1, len(repositories), repo.Name())
 	}
-	if cache != nil {
-		e.progress("Reused %d layer references from this scan", cache.reusedLayers)
-	}
 	return nil
+}
+
+func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositories []name.Repository, tags [][]DockerTag, total int, callback blobCallback, cache *dockerRegistryLayerCache) error {
+	workers := e.ImageWorkers
+	if workers <= 0 {
+		workers = runtime.NumCPU()
+	}
+	g, scanCtx := errgroup.WithContext(ctx)
+	g.SetLimit(workers)
+	var mu sync.Mutex
+	processed := 0
+	completed := make([]int, len(repositories))
+	for i, repo := range repositories {
+		if len(tags[i]) == 0 {
+			e.progress("Finished reading repository %d/%d %s", i+1, len(repositories), repo.Name())
+		}
+		for j, tag := range tags[i] {
+			if scanCtx.Err() != nil {
+				break
+			}
+			g.Go(func() error {
+				if err := scanCtx.Err(); err != nil {
+					return err
+				}
+				ref := repo.Tag(tag.Name)
+				e.progress("Tag %d/%d %s: fetching image metadata", j+1, len(tags[i]), ref.Name())
+				src, err := pullDockerImage(scanCtx, e.puller, ref)
+				if err != nil {
+					return err
+				}
+				if err := e.scanImageWithCache(scanCtx, ref, src, callback, cache); err != nil {
+					return err
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				processed++
+				completed[i]++
+				e.progress("Finished reading tag %d/%d %s", j+1, len(tags[i]), ref.Name())
+				e.progress("%d/%d images processed", processed, total)
+				if completed[i] == len(tags[i]) {
+					e.progress("Finished reading repository %d/%d %s", i+1, len(repositories), repo.Name())
+				}
+				return nil
+			})
+		}
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // Repository pagination remains sequential, but independent repositories can
@@ -240,6 +309,8 @@ func (e *DockerRegistryEnumerator) inventoryTags(ctx context.Context, repositori
 }
 
 func (e *DockerRegistryEnumerator) progress(format string, args ...any) {
+	e.progressMu.Lock()
+	defer e.progressMu.Unlock()
 	if e.ProgressFunc != nil {
 		e.ProgressFunc(format, args...)
 	}

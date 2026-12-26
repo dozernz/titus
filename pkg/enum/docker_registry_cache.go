@@ -2,20 +2,36 @@ package enum
 
 import (
 	"context"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/praetorian-inc/titus/pkg/types"
 )
 
 type dockerRegistryLayer struct {
+	ready   chan struct{}
 	records []registryZIPRecord
+	err     error
 }
 
 type dockerRegistryLayerCache struct {
 	layers       map[v1.Hash]*dockerRegistryLayer
+	mu           sync.Mutex
+	readers      chan struct{}
 	repeated     func(types.BlobID, int64, types.Provenance) error
-	reusedLayers int
+	keep         func(context.Context, types.BlobID) (bool, error)
+	reusedLayers atomic.Int64
+}
+
+func newDockerRegistryLayerCache(config Config, repeated func(types.BlobID, int64, types.Provenance) error, keep func(context.Context, types.BlobID) (bool, error)) *dockerRegistryLayerCache {
+	readers := config.NumReaders
+	if readers <= 0 {
+		readers = runtime.NumCPU()
+	}
+	return &dockerRegistryLayerCache{layers: make(map[v1.Hash]*dockerRegistryLayer), readers: make(chan struct{}, readers), repeated: repeated, keep: keep}
 }
 
 func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerImageEnumerator, src *imageSource, callback blobCallback) error {
@@ -27,9 +43,7 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 		return err
 	}
 	base := dockerArchivePath(image.Image, "")
-	pending := make(map[v1.Hash]*dockerRegistryLayer)
-	var unread []v1.Layer
-	for _, layer := range layers {
+	return image.scanLayers(ctx, layers, src.ParallelLayers, func(ctx context.Context, layer v1.Layer) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -37,7 +51,22 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 		if err != nil {
 			return err
 		}
-		if cached, ok := c.layers[digest]; ok {
+		c.mu.Lock()
+		cached, exists := c.layers[digest]
+		if !exists {
+			cached = &dockerRegistryLayer{ready: make(chan struct{})}
+			c.layers[digest] = cached
+		}
+		c.mu.Unlock()
+		if exists {
+			select {
+			case <-cached.ready:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			if cached.err != nil {
+				return cached.err
+			}
 			// Schema 1 paths use the compressed digest. Modern image DiffIDs
 			// come from the config already fetched by emitImageMetadata.
 			id := digest
@@ -56,45 +85,56 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 					return err
 				}
 			}
-			c.reusedLayers++
-			continue
+			c.reusedLayers.Add(1)
+			return nil
 		}
-		if _, ok := pending[digest]; ok {
-			continue
-		}
-		pending[digest] = new(dockerRegistryLayer)
-		unread = append(unread, layer)
+		cached.records, cached.err = c.readLayer(ctx, image, src, layer, digest, callback)
+		close(cached.ready)
+		return cached.err
+	})
+}
+
+func (c *dockerRegistryLayerCache) readLayer(ctx context.Context, image *DockerImageEnumerator, src *imageSource, layer v1.Layer, digest v1.Hash, callback blobCallback) ([]registryZIPRecord, error) {
+	select {
+	case c.readers <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	err = image.scanLayers(ctx, unread, src.ParallelLayers, func(ctx context.Context, layer v1.Layer) error {
-		digest, err := layer.Digest()
+	defer func() { <-c.readers }()
+	var records []registryZIPRecord
+	var err error
+	id := digest
+	if !src.Schema1 {
+		id, err = layer.DiffID()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		cached := pending[digest]
-		id := digest
-		if !src.Schema1 {
-			id, err = layer.DiffID()
-			if err != nil {
-				return err
-			}
-		}
-		layerPath := base + id.String()
-		// Each unique layer has a single reader; only that reader writes its records.
-		return image.scanLayer(ctx, layer, src.Schema1, func(content []byte, id types.BlobID, prov types.Provenance) error {
-			archive := prov.(types.ArchiveProvenance)
-			cached.records = append(cached.records, registryZIPRecord{
-				id: id, size: int64(len(content)), member: archive.MemberPath,
-				path: strings.Clone(strings.TrimPrefix(archive.ArchivePath, layerPath)),
-			})
-			return callback(content, id, prov)
+	}
+	layerPath := dockerArchivePath(image.Image, id.String())
+	// Each unique layer has a single reader; only that reader writes its records.
+	err = image.scanLayer(ctx, layer, src.Schema1, func(content []byte, id types.BlobID, prov types.Provenance) error {
+		archive := prov.(types.ArchiveProvenance)
+		records = append(records, registryZIPRecord{
+			id: id, size: int64(len(content)), member: archive.MemberPath,
+			path: strings.Clone(strings.TrimPrefix(archive.ArchivePath, layerPath)),
 		})
+		return callback(content, id, prov)
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// Publish only fully read layers, after every reader has finished.
-	for key, cached := range pending {
-		c.layers[key] = cached
+	if c.keep != nil {
+		filtered := make([]registryZIPRecord, 0)
+		for _, record := range records {
+			keep, err := c.keep(ctx, record.id)
+			if err != nil {
+				return nil, err
+			}
+			if keep {
+				filtered = append(filtered, record)
+			}
+		}
+		records = filtered
 	}
-	return nil
+	return records, nil
 }

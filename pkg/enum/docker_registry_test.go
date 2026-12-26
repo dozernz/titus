@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,7 +96,7 @@ func TestDockerRegistryEnumeration(t *testing.T) {
 
 	progress = nil
 	registry.ScanAllTags = true
-	require.Equal(t, []string{
+	require.ElementsMatch(t, []string{
 		"team/legacy:latest", "team/legacy:stable", "team/modern:edge", "team/modern:latest",
 	}, dockerTestLayerContents(t, registry))
 	require.Contains(t, progress, "Tag 2/2 "+host+"/team/modern:latest: fetching image metadata")
@@ -125,6 +126,14 @@ func TestDockerRegistryEnumeration(t *testing.T) {
 	single.RegistryTLS = &plainHTTP
 	require.Equal(t, []string{"team/legacy:stable"}, dockerTestLayerContents(t, single))
 
+	registry.ImageLimit = 3
+	progress = nil
+	require.Len(t, dockerTestLayerContents(t, registry), 3)
+	require.Contains(t, progress, "0/3 images processed")
+	require.Contains(t, progress, "3/3 images processed")
+	require.NotContains(t, progress, "4/4 images processed")
+	registry.ImageLimit = 0
+
 	// Hub timestamps rank tags by their last update even when the creation
 	// dates in their image configs would put them in the opposite order.
 	var hubLayers []string
@@ -141,6 +150,7 @@ func TestDockerRegistryEnumeration(t *testing.T) {
 	require.Equal(t, []string{"team/modern:latest"}, hubLayers)
 
 	t.Run("failed image does not advance overall progress", func(t *testing.T) {
+		registry.ImageWorkers = 1
 		route := "/v2/team/modern/manifests/edge"
 		response := routes[route]
 		delete(routes, route)
@@ -171,7 +181,10 @@ func TestDockerRegistryEnumeration(t *testing.T) {
 func dockerTestLayerContents(t *testing.T, enumerator Enumerator) []string {
 	t.Helper()
 	var layers []string
+	var mu sync.Mutex
 	err := enumerator.Enumerate(t.Context(), func(content []byte, _ types.BlobID, prov types.Provenance) error {
+		mu.Lock()
+		defer mu.Unlock()
 		if _, ok := prov.(types.ArchiveProvenance); ok {
 			layers = append(layers, string(content))
 		}

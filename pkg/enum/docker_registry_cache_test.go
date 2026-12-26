@@ -3,6 +3,7 @@ package enum
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -138,6 +139,18 @@ func TestDockerRegistrySharedLayers(t *testing.T) {
 			// A new enumeration has its own cache and fetches the shared layer again.
 			require.NoError(t, registry.EnumerateWithDuplicates(t.Context(), visit, record))
 			require.Equal(t, 2, sharedDownloads)
+			// A CLI can retain only matching files in replay records. Clean
+			// files are still scanned once, but never replayed for later tags.
+			secretID := types.ComputeBlobID([]byte("shared layer content"))
+			registry.KeepLayerBlob = func(_ context.Context, id types.BlobID) (bool, error) { return id == secretID, nil }
+			var replayed []types.BlobID
+			require.NoError(t, registry.EnumerateWithDuplicates(t.Context(), visit, func(id types.BlobID, _ int64, _ types.Provenance) error {
+				mu.Lock()
+				defer mu.Unlock()
+				replayed = append(replayed, id)
+				return nil
+			}))
+			require.Equal(t, []types.BlobID{secretID, secretID}, replayed)
 		})
 	}
 }

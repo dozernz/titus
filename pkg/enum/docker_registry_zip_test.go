@@ -184,6 +184,44 @@ func registryZIPBlobPath(digest v1.Hash) string {
 	return "Layers/docker/registry/v2/blobs/" + digest.Algorithm + "/" + digest.Hex[:2] + "/" + digest.Hex + "/data"
 }
 
+func TestDockerRegistryZIPImageLimit(t *testing.T) {
+	manifest := []byte(`{"schemaVersion":1,"fsLayers":[],"history":[{"v1Compatibility":"{}"}]}`)
+	digest, _, err := v1.SHA256(bytes.NewReader(manifest))
+	require.NoError(t, err)
+	entries := map[string][]byte{registryZIPBlobPath(digest): manifest}
+	for _, tag := range []string{"a", "b", "c"} {
+		entries["Layers/docker/registry/v2/repositories/team/app/_manifests/tags/"+tag+"/current/link"] = []byte(digest.String())
+	}
+	first := writeDockerRegistryZIPFixture(t, entries, false)
+	second := writeDockerRegistryZIPFixture(t, entries, false)
+	image := NewDockerImageEnumerator(first, Config{})
+	for _, tc := range []struct{ limit, want int }{{1, 1}, {4, 4}, {0, 6}, {20, 6}} {
+		t.Run(fmt.Sprintf("limit=%d", tc.limit), func(t *testing.T) {
+			image.RegistryImageLimit = tc.limit
+			var paths []string
+			visit := func(_ []byte, _ types.BlobID, prov types.Provenance) error {
+				if strings.HasSuffix(prov.Path(), "/config.json") {
+					paths = append(paths, prov.Path())
+				}
+				return nil
+			}
+			require.NoError(t, image.EnumerateRegistryZIPs(t.Context(), []string{first, second}, visit, nil))
+			require.Len(t, paths, tc.want)
+		})
+	}
+	image.RegistryImageLimit = 1
+	for range 2 {
+		configs := 0
+		require.NoError(t, image.Enumerate(t.Context(), func(_ []byte, _ types.BlobID, prov types.Provenance) error {
+			if strings.HasSuffix(prov.Path(), "/config.json") {
+				configs++
+			}
+			return nil
+		}))
+		require.Equal(t, 1, configs, "each run starts with a fresh limit")
+	}
+}
+
 func writeDockerRegistryZIPFixture(t *testing.T, entries map[string][]byte, windowsPaths bool) string {
 	t.Helper()
 	filename := filepath.Join(t.TempDir(), "DockerRegistry.zip")

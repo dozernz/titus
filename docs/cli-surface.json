@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:70c2ab43d2bac0c4d41fa936575d900e9f629a303b956870fa03b52e78fc373d",
+  "surfaceHash": "sha256:645a01eddd0086f1a42878352befa659cfa86ee133d72ec0bec54ca54c277e5a",
   "commands": [
     {
       "path": "titus",
@@ -3261,6 +3261,18 @@
           "usage": "Scan every tag in a Docker repository"
         },
         {
+          "name": "docker-image-limit",
+          "type": "int",
+          "default": "0",
+          "usage": "Maximum tagged images to scan with --docker-scan-all (0 = unlimited; shared across registry ZIPs)"
+        },
+        {
+          "name": "docker-image-workers",
+          "type": "int",
+          "default": "NumCPU",
+          "usage": "Concurrent images for live --docker-scan-all scans (layer readers are shared across images)"
+        },
+        {
           "name": "docker-list-all",
           "type": "bool",
           "default": "false",
@@ -3289,6 +3301,12 @@
           "type": "bool",
           "default": "true",
           "usage": "Force HTTPS when true or plain HTTP when false (automatic if omitted)"
+        },
+        {
+          "name": "docker-store-clean-provenance",
+          "type": "bool",
+          "default": "false",
+          "usage": "With live --docker-scan-all, also store clean file locations (increases datastore size)"
         },
         {
           "name": "experimental-binary-scan",

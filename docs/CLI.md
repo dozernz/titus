@@ -3,7 +3,7 @@
 # titus CLI reference
 
 Every command, alias and flag below is derived from the cobra command tree, not from prose.
-Schema version 1, surface hash `sha256:70c2ab43d2bac0c4d41fa936575d900e9f629a303b956870fa03b52e78fc373d`.
+Schema version 1, surface hash `sha256:645a01eddd0086f1a42878352befa659cfa86ee133d72ec0bec54ca54c277e5a`.
 
 Regenerate with `make cli-docs` after adding, removing or renaming a command or a flag.
 
@@ -1103,11 +1103,14 @@ Scan a target for secrets
 | `--docker` |  | bool | `false` | Scan a Docker image reference, tarball, OCI layout, or registry ZIP |
 | `--docker-all-images` |  | bool | `false` | Scan the newest tag of every repository at a Docker registry host or Docker Hub namespace |
 | `--docker-all-tags` |  | bool | `false` | Scan every tag in a Docker repository |
+| `--docker-image-limit` |  | int | `0` | Maximum tagged images to scan with --docker-scan-all (0 = unlimited; shared across registry ZIPs) |
+| `--docker-image-workers` |  | int | `NumCPU` | Concurrent images for live --docker-scan-all scans (layer readers are shared across images) |
 | `--docker-list-all` |  | bool | `false` | List repositories with their tags and timestamps at a registry host or Docker Hub namespace |
 | `--docker-list-images` |  | bool | `false` | List Docker repositories at a registry host or Docker Hub namespace |
 | `--docker-list-tags` |  | bool | `false` | List tags and timestamps for one Docker repository |
 | `--docker-scan-all` |  | bool | `false` | Scan every tag of every repository at a Docker registry host, Docker Hub namespace, or registry ZIP |
 | `--docker-ssl` |  | bool | `true` | Force HTTPS when true or plain HTTP when false (automatic if omitted) |
+| `--docker-store-clean-provenance` |  | bool | `false` | With live --docker-scan-all, also store clean file locations (increases datastore size) |
 | `--experimental-binary-scan` |  | bool | `false` | Extract printable strings from compiled binaries and decode UTF-16 inside extracted archives |
 | `--extract` |  | extensions |  | Extract text from binary files (extensions: xlsx,docx,pdf,zip or 'all') |
 | `--extract-max-depth` |  | int | `5` | Max nested archive depth |

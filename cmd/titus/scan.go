@@ -47,41 +47,44 @@ func (e *extensionsValue) Type() string {
 }
 
 var (
-	scanRulesPath           string
-	scanRulesInclude        string
-	scanRulesExclude        string
-	scanOutputPath          string
-	scanOutputFormat        string
-	scanGit                 bool
-	scanURLs                []string
-	scanURLFiles            []string
-	scanURLWorkers          int
-	scanDocker              bool
-	scanDockerSSL           bool
-	scanDockerAllTags       bool
-	scanDockerListImages    bool
-	scanDockerListTags      bool
-	scanDockerListAll       bool
-	scanDockerAllImages     bool
-	scanDockerScanAll       bool
-	scanMaxFileSize         int64
-	scanContextLines        int
-	scanIncremental         bool
-	scanValidate            bool
-	scanValidateWorkers     int
-	scanStoreBlobs          bool
-	scanExtractArchivesFlag extensionsValue
-	scanExperimentalBinary  bool
-	extractMaxSize          string
-	extractMaxTotal         string
-	scanAccessibility       string // "public" | "private" | "auto"
-	extractMaxDepth         int
-	scanSQLiteRowLimit      int
-	scanWorkers             int
-	scanReaders             int
-	scanRuleset             string
-	scanIgnoreFile          string
-	scanIncludeNoisy        bool
+	scanRulesPath                  string
+	scanRulesInclude               string
+	scanRulesExclude               string
+	scanOutputPath                 string
+	scanOutputFormat               string
+	scanGit                        bool
+	scanURLs                       []string
+	scanURLFiles                   []string
+	scanURLWorkers                 int
+	scanDocker                     bool
+	scanDockerSSL                  bool
+	scanDockerAllTags              bool
+	scanDockerListImages           bool
+	scanDockerListTags             bool
+	scanDockerListAll              bool
+	scanDockerAllImages            bool
+	scanDockerScanAll              bool
+	scanDockerImageWorkers         int
+	scanDockerImageLimit           int
+	scanDockerStoreCleanProvenance bool
+	scanMaxFileSize                int64
+	scanContextLines               int
+	scanIncremental                bool
+	scanValidate                   bool
+	scanValidateWorkers            int
+	scanStoreBlobs                 bool
+	scanExtractArchivesFlag        extensionsValue
+	scanExperimentalBinary         bool
+	extractMaxSize                 string
+	extractMaxTotal                string
+	scanAccessibility              string // "public" | "private" | "auto"
+	extractMaxDepth                int
+	scanSQLiteRowLimit             int
+	scanWorkers                    int
+	scanReaders                    int
+	scanRuleset                    string
+	scanIgnoreFile                 string
+	scanIncludeNoisy               bool
 
 	// Dynamic scoring flags (M3).
 	scanScopeEnabled bool
@@ -126,6 +129,10 @@ func init() {
 	scanCmd.Flags().BoolVar(&scanDockerListAll, "docker-list-all", false, "List repositories with their tags and timestamps at a registry host or Docker Hub namespace")
 	scanCmd.Flags().BoolVar(&scanDockerAllImages, "docker-all-images", false, "Scan the newest tag of every repository at a Docker registry host or Docker Hub namespace")
 	scanCmd.Flags().BoolVar(&scanDockerScanAll, "docker-scan-all", false, "Scan every tag of every repository at a Docker registry host, Docker Hub namespace, or registry ZIP")
+	scanCmd.Flags().IntVar(&scanDockerImageWorkers, "docker-image-workers", runtime.NumCPU(), "Concurrent images for live --docker-scan-all scans (layer readers are shared across images)")
+	scanCmd.Flags().Lookup("docker-image-workers").DefValue = "NumCPU"
+	scanCmd.Flags().IntVar(&scanDockerImageLimit, "docker-image-limit", 0, "Maximum tagged images to scan with --docker-scan-all (0 = unlimited; shared across registry ZIPs)")
+	scanCmd.Flags().BoolVar(&scanDockerStoreCleanProvenance, "docker-store-clean-provenance", false, "With live --docker-scan-all, also store clean file locations (increases datastore size)")
 	scanCmd.MarkFlagsMutuallyExclusive("docker-all-tags", "docker-list-images", "docker-list-tags", "docker-list-all", "docker-all-images", "docker-scan-all")
 	scanEnumFlags.register(scanCmd.Flags())
 	scanCmd.Flags().IntVar(&scanContextLines, "context-lines", 3, "Lines of context before/after matches (0 to disable)")
@@ -172,6 +179,8 @@ type blobJob struct {
 	// stored marks a blob already in the store under --incremental: it is
 	// never matched, and its provenance is recorded like a full scan's.
 	stored bool
+	// classify publishes this blob's matching outcome for concurrent images.
+	classify bool
 }
 
 // incrementalJob decides what --incremental does with job. A blob not yet in
@@ -229,6 +238,12 @@ func runScan(cmd *cobra.Command, args []string) error {
 	}
 	if isURLMode && len(urls) == 0 {
 		return fmt.Errorf("no URLs were provided")
+	}
+	if scanDockerImageLimit < 0 {
+		return fmt.Errorf("--docker-image-limit must be non-negative")
+	}
+	if (scanDockerImageLimit > 0 || cmd.Flags().Changed("docker-image-limit")) && !scanDockerScanAll {
+		return fmt.Errorf("--docker-image-limit requires --docker-scan-all")
 	}
 	if err := requireScanNetwork(args, isURLMode); err != nil {
 		return err
@@ -391,6 +406,8 @@ func runScan(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("creating enumerator: %w", registryErr)
 		}
 		registry.ScanAllTags = scanDockerScanAll
+		registry.ImageWorkers = scanDockerImageWorkers
+		registry.ImageLimit = scanDockerImageLimit
 		registry.ProgressFunc = dockerProgressFunc(cmd.ErrOrStderr())
 		enumerator = registry
 	case isDockerTarget:
@@ -423,6 +440,12 @@ func runScan(cmd *cobra.Command, args []string) error {
 	jobs := make(chan blobJob, 2*numWorkers)
 
 	g, ctx := errgroup.WithContext(ctx)
+	liveDockerScanAll := scanDockerScanAll && len(registryZIPs) == 0
+	compactDocker := liveDockerScanAll && !scanDockerStoreCleanProvenance
+	var dockerOutcomes *dockerBlobOutcomes
+	if liveDockerScanAll {
+		dockerOutcomes = newDockerBlobOutcomes()
+	}
 
 	// Producer: enumerate blobs and send to workers (NO DB writes)
 	g.Go(func() error {
@@ -439,20 +462,40 @@ func runScan(cmd *cobra.Command, args []string) error {
 			}
 		}
 		recordDuplicate := func(id types.BlobID, size int64, prov types.Provenance) error {
+			var known bool
+			if dockerOutcomes != nil {
+				var err error
+				known, err = dockerOutcomes.wait(ctx, id)
+				if err != nil {
+					return err
+				}
+				if compactDocker && !known {
+					return nil
+				}
+			}
 			// Workers may commit this location before the matching worker.
 			// Keep the real blob size so either one can insert the blob row.
-			return sendJob(blobJob{blobID: id, size: size, prov: prov, stored: true})
+			return sendJob(blobJob{blobID: id, size: size, prov: prov, stored: true, known: known})
 		}
 		var zipBlobs sync.Map
 		visit := func(content []byte, blobID types.BlobID, prov types.Provenance) error {
 			// Check for incremental scanning
 			job := blobJob{content: content, blobID: blobID, prov: prov, size: int64(len(content))}
+			if dockerOutcomes != nil {
+				if !dockerOutcomes.claim(blobID) {
+					return recordDuplicate(blobID, job.size, prov)
+				}
+				job.classify = true
+			}
 			var skipped bool
 			if scanIncremental {
 				var send bool
 				var err error
 				send, skipped, err = incrementalJob(s, m, &job)
 				if err != nil {
+					if job.classify {
+						dockerOutcomes.finish(blobID, false, err)
+					}
 					return err
 				}
 				if !send {
@@ -474,12 +517,19 @@ func runScan(cmd *cobra.Command, args []string) error {
 			if verbose && count%1000 == 0 {
 				fmt.Fprintf(os.Stderr, "[enumerate] %d files discovered (%d bytes)\n", count, totalBytes.Load())
 			}
-			return sendJob(job)
+			err := sendJob(job)
+			if err != nil && job.classify {
+				dockerOutcomes.finish(blobID, false, err)
+			}
+			return err
 		}
 		if len(registryZIPs) > 0 {
 			return dockerEnumerator.EnumerateRegistryZIPs(ctx, registryZIPs, visit, recordDuplicate)
 		}
 		if registry, ok := enumerator.(*enum.DockerRegistryEnumerator); ok && scanDockerScanAll {
+			if compactDocker {
+				registry.KeepLayerBlob = dockerOutcomes.wait
+			}
 			return registry.EnumerateWithDuplicates(ctx, visit, recordDuplicate)
 		}
 		return enumerator.Enumerate(ctx, visit)
@@ -509,8 +559,10 @@ func runScan(cmd *cobra.Command, args []string) error {
 						if err := tx.AddBlob(item.blobID, item.size); err != nil {
 							return fmt.Errorf("storing blob: %w", err)
 						}
-						if err := tx.AddProvenance(item.blobID, item.prov); err != nil {
-							return fmt.Errorf("storing provenance: %w", err)
+						if !compactDocker || item.locate {
+							if err := tx.AddProvenance(item.blobID, item.prov); err != nil {
+								return fmt.Errorf("storing provenance: %w", err)
+							}
 						}
 						if err := storeLocations(tx, item.blobID, item.prov, item.locate); err != nil {
 							return err
@@ -553,6 +605,10 @@ func runScan(cmd *cobra.Command, args []string) error {
 
 			for job := range jobs {
 				matches, err := matchJob(m, job)
+				locate := job.known || len(matches) > 0 || matcher.HasPendingRetry(m, job.blobID)
+				if job.classify {
+					dockerOutcomes.finish(job.blobID, locate, err)
+				}
 				if err != nil {
 					// Log warning but continue scanning other files
 					fmt.Fprintf(os.Stderr, "[warn] match error (skipping blob %s): %v\n", job.blobID.Hex(), err)
@@ -576,7 +632,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 					prov:    job.prov,
 					size:    job.size,
 					matches: matches,
-					locate:  job.known || len(matches) > 0 || matcher.HasPendingRetry(m, job.blobID),
+					locate:  locate,
 				})
 				if len(batch) >= batchSize {
 					if err := flush(); err != nil {
@@ -934,6 +990,9 @@ func createDockerEnumerator(image string, registryTLS *bool, diagnostics io.Writ
 		return nil, err
 	}
 	enumerator := enum.NewDockerImageEnumerator(image, config)
+	if scanDockerScanAll {
+		enumerator.RegistryImageLimit = scanDockerImageLimit
+	}
 	enumerator.RegistryTLS = registryTLS
 	enumerator.WarnFunc = func(format string, args ...any) {
 		fmt.Fprintln(diagnostics, "[warn]", types.SanitizeDisplay(fmt.Sprintf(format, args...)))
