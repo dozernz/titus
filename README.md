@@ -229,6 +229,8 @@ Registry-wide operations use the registry catalog or a public Docker Hub namespa
 
 The tag listings use the same timestamps and show tags newest first under each repository. Timestamps use UTC. Tags with no date appear as `(unknown)`.
 
+Bulk scans (`--docker-scan-all`, `--docker-all-images`, and `--docker-all-tags`) print repository and tag counters and image reading progress to stderr by default. Newest-image scans also report each tag checked during selection. Use `--quiet` to suppress these messages.
+
 Authentication uses your existing Docker / Podman config (`~/.docker/config.json`, `${XDG_RUNTIME_DIR}/containers/auth.json`). Private registries that need a fresh login should first be authenticated with `docker login` (or `podman login`, or `crane auth login`) — titus does not prompt for credentials.
 
 ### Viewing Scan Results

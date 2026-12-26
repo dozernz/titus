@@ -391,6 +391,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("creating enumerator: %w", registryErr)
 		}
 		registry.ScanAllTags = scanDockerScanAll
+		registry.ProgressFunc = dockerProgressFunc(cmd.ErrOrStderr())
 		enumerator = registry
 	case isDockerTarget:
 		dockerEnumerator, err = createDockerEnumerator(dockerImage, registryTLS, cmd.ErrOrStderr())
@@ -934,12 +935,17 @@ func createDockerEnumerator(image string, registryTLS *bool, diagnostics io.Writ
 	enumerator.WarnFunc = func(format string, args ...any) {
 		fmt.Fprintln(diagnostics, "[warn]", types.SanitizeDisplay(fmt.Sprintf(format, args...)))
 	}
-	if !quiet {
-		enumerator.ProgressFunc = func(format string, args ...any) {
-			fmt.Fprintln(diagnostics, "[docker]", types.SanitizeDisplay(fmt.Sprintf(format, args...)))
-		}
-	}
+	enumerator.ProgressFunc = dockerProgressFunc(diagnostics)
 	return enumerator, nil
+}
+
+func dockerProgressFunc(diagnostics io.Writer) func(string, ...any) {
+	if quiet {
+		return nil
+	}
+	return func(format string, args ...any) {
+		fmt.Fprintln(diagnostics, "[docker]", types.SanitizeDisplay(fmt.Sprintf(format, args...)))
+	}
 }
 
 func listDockerRegistry(ctx context.Context, out io.Writer, target string, registryTLS *bool) error {

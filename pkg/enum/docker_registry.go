@@ -26,6 +26,9 @@ type DockerRegistryEnumerator struct {
 	// ScanAllTags scans every tag when the target is a registry or namespace.
 	ScanAllTags bool
 
+	// ProgressFunc receives repository, tag, and image enumeration progress.
+	ProgressFunc func(string, ...any)
+
 	puller       *remote.Puller
 	registry     name.Registry
 	repository   *name.Repository
@@ -111,19 +114,24 @@ func (e *DockerRegistryEnumerator) ListRepositories(ctx context.Context) ([]name
 }
 
 func (e *DockerRegistryEnumerator) Enumerate(ctx context.Context, callback blobCallback) error {
+	e.progress("Listing repositories on %s", e.registry.Name())
 	repositories, err := e.ListRepositories(ctx)
 	if err != nil {
 		return err
 	}
 	allTags := e.repository != nil || e.ScanAllTags
-	for _, repo := range repositories {
+	e.progress("Found %d repositories", len(repositories))
+	for i, repo := range repositories {
+		e.progress("Repository %d/%d %s: listing tags", i+1, len(repositories), repo.Name())
 		tags, err := e.tags(ctx, repo, !allTags)
 		if err != nil {
 			return err
 		}
+		e.progress("Repository %d/%d %s: found %d tags", i+1, len(repositories), repo.Name(), len(tags))
 		if allTags {
-			for _, tag := range tags {
+			for j, tag := range tags {
 				ref := repo.Tag(tag.Name)
+				e.progress("Tag %d/%d %s: fetching image metadata", j+1, len(tags), ref.Name())
 				src, err := pullDockerImage(ctx, e.puller, ref)
 				if err != nil {
 					return err
@@ -131,14 +139,22 @@ func (e *DockerRegistryEnumerator) Enumerate(ctx context.Context, callback blobC
 				if err := e.scanImage(ctx, ref, src, callback); err != nil {
 					return err
 				}
+				e.progress("Finished reading tag %d/%d %s", j+1, len(tags), ref.Name())
 			}
 		} else if len(tags) > 0 {
 			if err := e.scanNewestTag(ctx, repo, tags, callback); err != nil {
 				return err
 			}
 		}
+		e.progress("Finished reading repository %d/%d %s", i+1, len(repositories), repo.Name())
 	}
 	return nil
+}
+
+func (e *DockerRegistryEnumerator) progress(format string, args ...any) {
+	if e.ProgressFunc != nil {
+		e.ProgressFunc(format, args...)
+	}
 }
 
 // DockerTag contains a tag name and its creation or last update timestamp.
@@ -212,8 +228,9 @@ func (e *DockerRegistryEnumerator) tags(ctx context.Context, repo name.Repositor
 func (e *DockerRegistryEnumerator) scanNewestTag(ctx context.Context, repo name.Repository, tags []DockerTag, callback blobCallback) error {
 	var best DockerTag
 	var bestImage *imageSource
-	for _, tag := range tags {
+	for i, tag := range tags {
 		ref := repo.Tag(tag.Name)
+		e.progress("Checking tag %d/%d %s for newest image", i+1, len(tags), ref.Name())
 		var src *imageSource
 		if tag.Timestamp.IsZero() {
 			var err error
@@ -230,6 +247,7 @@ func (e *DockerRegistryEnumerator) scanNewestTag(ctx context.Context, repo name.
 		}
 	}
 	ref := repo.Tag(best.Name)
+	e.progress("Selected newest tag %s", ref.Name())
 	if bestImage == nil {
 		var err error
 		bestImage, err = pullDockerImage(ctx, e.puller, ref)
@@ -257,10 +275,12 @@ func (e *DockerRegistryEnumerator) datedImage(ctx context.Context, ref name.Tag)
 }
 
 func (e *DockerRegistryEnumerator) scanImage(ctx context.Context, ref name.Tag, src *imageSource, callback blobCallback) error {
+	e.progress("Reading image %s: metadata and layer contents", ref.Name())
 	image := NewDockerImageEnumerator(ref.Name(), e.config)
 	if err := image.enumerateImage(ctx, src, callback); err != nil {
 		return fmt.Errorf("scanning Docker image %s: %w", ref, err)
 	}
+	e.progress("Finished reading image %s", ref.Name())
 	return nil
 }
 

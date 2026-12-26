@@ -188,6 +188,19 @@ func TestScanCommand_DockerRegistryZIP(t *testing.T) {
 	}
 }
 
+func TestDockerProgressFunc(t *testing.T) {
+	previous := quiet
+	t.Cleanup(func() { quiet = previous })
+	var diagnostics bytes.Buffer
+	quiet = false
+	progress := dockerProgressFunc(&diagnostics)
+	require.NotNil(t, progress)
+	progress("Repository %d/%d %s", 1, 2, "registry.example.com/team/app")
+	require.Equal(t, "[docker] Repository 1/2 registry.example.com/team/app\n", diagnostics.String())
+	quiet = true
+	require.Nil(t, dockerProgressFunc(&diagnostics))
+}
+
 func TestScanCommand_OutputFlagMentionsAuto(t *testing.T) {
 	cmd, _, err := rootCmd.Find([]string{"scan"})
 	require.NoError(t, err)

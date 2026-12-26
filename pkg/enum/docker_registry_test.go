@@ -81,16 +81,35 @@ func TestDockerRegistryEnumeration(t *testing.T) {
 		names = append(names, repo.Name())
 	}
 	require.Equal(t, []string{host + "/team/empty", host + "/team/legacy", host + "/team/modern"}, names)
+	var progress []string
+	registry.ProgressFunc = func(format string, args ...any) {
+		progress = append(progress, fmt.Sprintf(format, args...))
+	}
 	require.Equal(t, []string{"team/legacy:stable", "team/modern:edge"}, dockerTestLayerContents(t, registry))
+	require.Equal(t, "Listing repositories on "+host, progress[0])
+	require.Contains(t, progress, "Found 3 repositories")
+	require.Contains(t, progress, "Repository 1/3 "+host+"/team/empty: found 0 tags")
+	require.Contains(t, progress, "Checking tag 2/2 "+host+"/team/legacy:stable for newest image")
+	require.Contains(t, progress, "Selected newest tag "+host+"/team/modern:edge")
+	require.Equal(t, "Finished reading repository 3/3 "+host+"/team/modern", progress[len(progress)-1])
 
+	progress = nil
 	registry.ScanAllTags = true
 	require.Equal(t, []string{
 		"team/legacy:latest", "team/legacy:stable", "team/modern:edge", "team/modern:latest",
 	}, dockerTestLayerContents(t, registry))
+	require.Contains(t, progress, "Tag 2/2 "+host+"/team/modern:latest: fetching image metadata")
+	require.Contains(t, progress, "Finished reading tag 2/2 "+host+"/team/modern:latest")
 
 	allTags, err := NewDockerRegistryEnumerator(host+"/team/legacy:stable", true, &plainHTTP, Config{})
 	require.NoError(t, err)
+	progress = nil
+	allTags.ProgressFunc = registry.ProgressFunc
 	require.Equal(t, []string{"team/legacy:latest", "team/legacy:stable"}, dockerTestLayerContents(t, allTags))
+	require.Contains(t, progress, "Found 1 repositories")
+	require.Contains(t, progress, "Reading image "+host+"/team/legacy:stable: metadata and layer contents")
+	require.Contains(t, progress, "Finished reading image "+host+"/team/legacy:stable")
+	require.Contains(t, progress, "Finished reading tag 2/2 "+host+"/team/legacy:stable")
 
 	single := NewDockerImageEnumerator(host+"/team/legacy:stable", Config{})
 	single.RegistryTLS = &plainHTTP
