@@ -116,14 +116,14 @@ func (c *dockerRegistryLayerCache) readLayer(ctx context.Context, image *DockerI
 	}
 	layerPath := dockerArchivePath(image.Image, id.String())
 	// Each unique layer has a single reader; only that reader writes its records.
-	err = image.scanLayer(ctx, layer, src.Schema1, func(content []byte, id types.BlobID, prov types.Provenance) error {
+	err = image.scanLayerStream(ctx, layer, src.Schema1, func(content []byte, id types.BlobID, prov types.Provenance) error {
 		archive := prov.(types.ArchiveProvenance)
 		records = append(records, registryZIPRecord{
 			id: id, size: int64(len(content)), member: archive.MemberPath,
 			path: strings.Clone(strings.TrimPrefix(archive.ArchivePath, layerPath)),
 		})
 		return callback(content, id, prov)
-	})
+	}, src.Puller != nil)
 	if err != nil {
 		return nil, err
 	}

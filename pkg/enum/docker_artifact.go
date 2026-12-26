@@ -103,6 +103,7 @@ func (e *DockerImageEnumerator) scanArtifact(ctx context.Context, src *imageSour
 			return err
 		}
 		childImage := NewDockerImageEnumerator(e.Image+"/manifests/"+child.Digest.String(), e.config)
+		childImage.ProgressFunc = e.ProgressFunc
 		if childSource.Artifact != nil {
 			err = childImage.scanArtifact(ctx, childSource, callback, cache, depth+1)
 		} else if cache != nil {
@@ -184,10 +185,7 @@ func (e *DockerImageEnumerator) scanArtifactDescriptor(ctx context.Context, src 
 		if err != nil {
 			return err
 		}
-		rc, err := blob.Compressed()
-		if err != nil {
-			return err
-		}
+		rc := newDockerRetryReader(ctx, blob.Compressed, e.ProgressFunc)
 		defer rc.Close()
 		content, ok, err := readTarFileContent(rc, d.Size, e.config.MaxFileSize)
 		if err != nil {

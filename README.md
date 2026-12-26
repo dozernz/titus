@@ -247,6 +247,8 @@ OCI artifacts are scanned by default in single-reference, bulk registry, and reg
 
 Registry tag listings can contain deleted or unavailable tags. Bulk scans warn and skip a tag when its initial manifest request returns HTTP 404 with the registry's `MANIFEST_UNKNOWN` error. `--docker-scan-all` reports the skipped count; progress and `--docker-image-limit` count attempted tags, including unavailable ones. Newest-image scans try the next available tag. An explicit single-image request still fails if its tag is missing, as do missing referenced manifests, configs, and layers.
 
+Interrupted live layer and artifact blob streams retry up to three total attempts with exponential backoff. A retry reopens the immutable blob and discards its already-read prefix before continuing, so earlier file callbacks are not replayed. Retrying can transfer the prefix again; it does not require buffering entire layers in memory or on disk. Cancellation, permanent errors, and exhausted retries still fail the scan.
+
 For example, this uses eight image workers, layer readers, and matching workers on an eight-core host:
 
 ```bash

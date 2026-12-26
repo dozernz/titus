@@ -116,7 +116,7 @@ func (e *DockerImageEnumerator) enumerateImage(ctx context.Context, src *imageSo
 		return fmt.Errorf("listing image layers: %w", err)
 	}
 	return e.scanLayers(ctx, layers, src.ParallelLayers, func(ctx context.Context, layer v1.Layer) error {
-		return e.scanLayer(ctx, layer, src.Schema1, callback)
+		return e.scanLayerStream(ctx, layer, src.Schema1, callback, src.Puller != nil)
 	})
 }
 
@@ -230,6 +230,10 @@ func (e *DockerImageEnumerator) scanLayers(ctx context.Context, layers []v1.Laye
 }
 
 func (e *DockerImageEnumerator) scanLayer(ctx context.Context, layer v1.Layer, compressedDigest bool, callback blobCallback) error {
+	return e.scanLayerStream(ctx, layer, compressedDigest, callback, false)
+}
+
+func (e *DockerImageEnumerator) scanLayerStream(ctx context.Context, layer v1.Layer, compressedDigest bool, callback blobCallback, retry bool) error {
 	layerID := layer.DiffID
 	if compressedDigest {
 		// Registry archives and schema 1 already identify layers by this digest.
@@ -241,7 +245,18 @@ func (e *DockerImageEnumerator) scanLayer(ctx context.Context, layer v1.Layer, c
 	}
 	layerName := digest.String()
 
-	rc, err := layer.Uncompressed()
+	var rc io.ReadCloser
+	if retry {
+		var report func(string, ...any)
+		if e.ProgressFunc != nil {
+			report = func(format string, args ...any) {
+				e.ProgressFunc("Layer %s: %s", layerName, fmt.Sprintf(format, args...))
+			}
+		}
+		rc = newDockerRetryReader(ctx, layer.Uncompressed, report)
+	} else {
+		rc, err = layer.Uncompressed()
+	}
 	if err != nil {
 		return fmt.Errorf("opening layer %s: %w", layerName, err)
 	}

@@ -509,6 +509,7 @@ func (e *DockerRegistryEnumerator) scanImage(ctx context.Context, ref name.Tag, 
 func (e *DockerRegistryEnumerator) scanImageWithCache(ctx context.Context, ref name.Tag, src *imageSource, callback blobCallback, cache *dockerRegistryLayerCache) error {
 	e.progress("Reading image %s: metadata and layer contents", ref.Name())
 	image := NewDockerImageEnumerator(ref.Name(), e.config)
+	image.ProgressFunc = e.progress
 	var err error
 	if cache == nil {
 		err = image.enumerateImage(ctx, src, callback)
