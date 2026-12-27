@@ -38,6 +38,7 @@ type facetValue struct {
 	Value    string
 	Count    int
 	Selected bool
+	Excluded bool // hides matching findings; only rules can be excluded
 }
 
 // facetState holds the complete filter state.
@@ -137,11 +138,36 @@ func (fs *facetState) hasActiveFilters() bool {
 	return false
 }
 
-// resetAll deselects all facet values.
+// excludedRules returns the names of the hidden rules.
+func (fs *facetState) excludedRules() map[string]bool {
+	excluded := make(map[string]bool)
+	for _, v := range fs.Values[facetRuleName] {
+		if v.Excluded {
+			excluded[v.Value] = true
+		}
+	}
+	return excluded
+}
+
+// toggleExcluded hides or shows a rule and reports whether it is now hidden.
+// A rule cannot be both selected and hidden.
+func (fs *facetState) toggleExcluded(rule string) bool {
+	for _, v := range fs.Values[facetRuleName] {
+		if v.Value == rule {
+			v.Excluded = !v.Excluded
+			v.Selected = false
+			return v.Excluded
+		}
+	}
+	return false
+}
+
+// resetAll deselects all facet values and shows hidden rules again.
 func (fs *facetState) resetAll() {
 	for _, values := range fs.Values {
 		for _, v := range values {
 			v.Selected = false
+			v.Excluded = false
 		}
 	}
 }
@@ -149,7 +175,7 @@ func (fs *facetState) resetAll() {
 // matchesFinding returns true if a finding passes all active filters.
 // Within a facet: OR (union). Across facets: AND (intersection).
 func (fs *facetState) matchesFinding(f *findingRow) bool {
-	return matchesSelections(f, fs.selections())
+	return matchesSelections(f, fs.selections()) && !fs.excludedRules()[f.RuleName]
 }
 
 // selections returns the selected values of every facet, for testing many
@@ -212,7 +238,8 @@ func matchesSelections(f *findingRow, sels map[facetID]map[string]bool) bool {
 	return true
 }
 
-// updateCounts recounts facet values based on currently visible findings.
+// updateCounts recounts facet values based on currently visible findings. A
+// hidden rule keeps the count of the findings that showing it would bring back.
 func (fs *facetState) updateCounts(findings []*findingRow) {
 	// Reset counts
 	for _, values := range fs.Values {
@@ -225,6 +252,7 @@ func (fs *facetState) updateCounts(findings []*findingRow) {
 	repositories := make(map[string]int)
 	images := make(map[string]int)
 	sels := fs.selections()
+	excluded := fs.excludedRules()
 	for _, f := range findings {
 		if !matchesSelections(f, sels) {
 			continue
@@ -234,6 +262,9 @@ func (fs *facetState) updateCounts(findings []*findingRow) {
 			if v.Value == f.RuleName {
 				v.Count++
 			}
+		}
+		if excluded[f.RuleName] {
+			continue
 		}
 		for _, v := range fs.Values[facetCategory] {
 			for _, cat := range f.Categories {

@@ -149,6 +149,24 @@ func (fp *findingsPane) restoreCursor(sel *findingRow) {
 	fp.ensureVisible()
 }
 
+// skipRule moves the cursor to the nearest row of another rule, preferring a
+// later one, so that hiding a rule keeps the user's place in the table.
+func (fp *findingsPane) skipRule(rule string) {
+	other := func(i int) bool { return fp.rows[i].RuleName != rule }
+	for i := max(0, fp.cursor); i < len(fp.rows); i++ {
+		if other(i) {
+			fp.cursor = i
+			return
+		}
+	}
+	for i := min(fp.cursor, len(fp.rows)) - 1; i >= 0; i-- {
+		if other(i) {
+			fp.cursor = i
+			return
+		}
+	}
+}
+
 func (fp findingsPane) selectedFinding() *findingRow {
 	if fp.cursor < 0 || fp.cursor >= len(fp.rows) {
 		return nil

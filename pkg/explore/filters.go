@@ -133,9 +133,26 @@ func (fp *filterPane) toggleCurrent() {
 	case filterItemValue:
 		values := fp.facets.Values[item.FacetID]
 		if item.ValueIdx < len(values) {
-			values[item.ValueIdx].Selected = !values[item.ValueIdx].Selected
+			v := values[item.ValueIdx]
+			if v.Excluded {
+				v.Excluded = false // Show a hidden rule before it can be selected.
+			} else {
+				v.Selected = !v.Selected
+			}
 		}
 	}
+}
+
+// currentRule returns the rule name under the cursor, or "" on other items.
+func (fp filterPane) currentRule() string {
+	if fp.cursor < 0 || fp.cursor >= len(fp.items) {
+		return ""
+	}
+	item := fp.items[fp.cursor]
+	if item.Kind != filterItemValue || item.FacetID != facetRuleName {
+		return ""
+	}
+	return item.Label
 }
 
 func (fp filterPane) View() string {
@@ -167,6 +184,8 @@ func (fp filterPane) View() string {
 				count = v.Count
 				if v.Selected {
 					marker = "+"
+				} else if v.Excluded {
+					marker = "-"
 				} else {
 					marker = " "
 				}
@@ -186,6 +205,8 @@ func (fp filterPane) View() string {
 			countStr := facetCountStyle.Render(countText)
 			if marker == "+" {
 				line = fmt.Sprintf("   %s %s %s", facetSelectedStyle.Render(marker), facetSelectedStyle.Render(label), countStr)
+			} else if marker == "-" {
+				line = fmt.Sprintf("   %s %s %s", rejectStyle.Render(marker), facetCountStyle.Render(label), countStr)
 			} else {
 				line = fmt.Sprintf("   %s %s %s", marker, label, countStr)
 			}

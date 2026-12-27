@@ -21,6 +21,7 @@ type keyMap struct {
 	// Actions
 	ToggleFilter key.Binding
 	ResetFilter  key.Binding
+	HideRule     key.Binding
 
 	// Annotations
 	Accept     key.Binding
@@ -106,6 +107,10 @@ var defaultKeys = keyMap{
 	ResetFilter: key.NewBinding(
 		key.WithKeys("ctrl+r"),
 		key.WithHelp("C-r", "reset filters"),
+	),
+	HideRule: key.NewBinding(
+		key.WithKeys("-"),
+		key.WithHelp("-", "hide rule"),
 	),
 	Accept: key.NewBinding(
 		key.WithKeys("a"),

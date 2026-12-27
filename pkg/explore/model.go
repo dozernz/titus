@@ -157,6 +157,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.handleMouseScroll(msg.X, msg.Y, msg.Button == tea.MouseButtonWheelUp)
 			return m, nil
 		}
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonRight {
+			cmd := m.handleRightClick(msg.X, msg.Y)
+			return m, cmd
+		}
 		if msg.Action != tea.MouseActionPress || msg.Button != tea.MouseButtonLeft {
 			return m, nil
 		}
@@ -190,6 +194,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.excludeInListMode = false
 			m.excludeCursor = 0
 			return m, nil
+		case keyMatches(msg, defaultKeys.HideRule):
+			cmd := m.toggleHiddenRule()
+			return m, cmd
 		case keyMatches(msg, defaultKeys.FilterWider):
 			if m.showFilters && m.filterWidthPct < 80 {
 				m.filterWidthPct += 5
@@ -417,14 +424,17 @@ func (m *Model) renderStatusBar() string {
 		left = statusBarStyle.Render(" " + m.flashMsg)
 	} else {
 		exclusionInfo := ""
+		if n := len(m.filters.facets.excludedRules()); n > 0 {
+			exclusionInfo = fmt.Sprintf(" | %d rule(s) hidden", n)
+		}
 		if len(m.excludePatterns) > 0 {
-			exclusionInfo = fmt.Sprintf(" | %d exclusion(s)", len(m.excludePatterns))
+			exclusionInfo += fmt.Sprintf(" | %d exclusion(s)", len(m.excludePatterns))
 		}
 		left = statusBarStyle.Render(fmt.Sprintf(" %d findings | %d filtered%s",
 			len(m.data.findings), len(m.findings.rows), exclusionInfo))
 	}
 
-	right := fmt.Sprintf("%s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s",
+	right := fmt.Sprintf("%s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s",
 		helpKeyStyle.Render("j/k"), helpDescStyle.Render("nav"),
 		helpKeyStyle.Render("f/d"), helpDescStyle.Render("focus"),
 		helpKeyStyle.Render("a/r"), helpDescStyle.Render("accept/reject"),
@@ -433,6 +443,7 @@ func (m *Model) renderStatusBar() string {
 		helpKeyStyle.Render("s"), helpDescStyle.Render("sort"),
 		helpKeyStyle.Render("o"), helpDescStyle.Render("source"),
 		helpKeyStyle.Render("F7"), helpDescStyle.Render("filters"),
+		helpKeyStyle.Render("-"), helpDescStyle.Render("hide rule"),
 		helpKeyStyle.Render("/"), helpDescStyle.Render("exclude"),
 		helpKeyStyle.Render("[/]"), helpDescStyle.Render("resize"),
 		helpKeyStyle.Render("?"), helpDescStyle.Render("help"),
@@ -697,9 +708,10 @@ func (m *Model) applyFilters() {
 	m.details.setRepoFilter(sel)
 
 	sels := m.filters.facets.selections()
+	excluded := m.filters.facets.excludedRules()
 	var filtered []*findingRow
 	for _, f := range m.data.findings {
-		if !matchesSelections(f, sels) {
+		if !matchesSelections(f, sels) || excluded[f.RuleName] {
 			continue
 		}
 		if m.matchesExclusion(f) {
@@ -731,6 +743,54 @@ func (m *Model) matchesExclusion(f *findingRow) bool {
 		}
 	}
 	return false
+}
+
+// toggleHiddenRule hides every finding of the rule under the filters cursor, or
+// of the selected finding when another pane has focus. On a hidden rule in the
+// filters pane it shows the rule again.
+func (m *Model) toggleHiddenRule() tea.Cmd {
+	var rule string
+	if m.focus == paneFilters {
+		rule = m.filters.currentRule()
+	} else if f := m.findings.selectedFinding(); f != nil {
+		rule = f.RuleName
+	}
+	if rule == "" {
+		m.flashMsg = "No rule selected"
+	} else if m.filters.facets.toggleExcluded(rule) {
+		m.findings.skipRule(rule)
+		m.flashMsg = "Hid rule: " + types.SanitizeDisplay(rule)
+	} else {
+		m.flashMsg = "Showing rule: " + types.SanitizeDisplay(rule)
+	}
+	m.applyFilters()
+	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return clearFlashMsg{} })
+}
+
+// handleRightClick hides or shows the rule at a filters or findings row.
+func (m *Model) handleRightClick(x, y int) tea.Cmd {
+	switch m.hitTestPane(x, y, m.height-2) {
+	case paneFilters:
+		idx := y - 2 + m.filters.offset // title + border top
+		if y < 2 || idx >= len(m.filters.items) {
+			return nil
+		}
+		m.setFocus(paneFilters)
+		m.filters.cursor = idx
+		if m.filters.currentRule() == "" {
+			return nil
+		}
+	case paneFindings:
+		idx := y - 4 + m.findings.offset // title + border top + header + separator
+		if y < 4 || idx >= len(m.findings.rows) {
+			return nil
+		}
+		m.setFocus(paneFindings)
+		m.findings.cursor = idx
+	default:
+		return nil
+	}
+	return m.toggleHiddenRule()
 }
 
 func (m *Model) copySecretToClipboard() tea.Cmd {
@@ -998,7 +1058,12 @@ FOCUS
 
 FILTERS
   x or Space        Toggle filter value
-  Ctrl+r            Reset all filters
+  Ctrl+r            Reset all filters and show hidden rules
+                    (in the filters pane)
+  -                 Hide every finding of a rule: the rule under the cursor in
+                    the filters pane, else the selected finding's rule
+                    (or right-click a rule or finding). Hidden rules are
+                    marked "-" in the filters pane; repeat there to show one
 
 EXCLUSIONS
   /                 Open exclusion pattern editor
