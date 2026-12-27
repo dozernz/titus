@@ -74,6 +74,8 @@ type DockerImageEnumerator struct {
 	// ProgressFunc receives registry ZIP inventory and per-image progress.
 	ProgressFunc func(string, ...any)
 
+	layerCounts *dockerLayerCounts
+
 	config   Config
 	openFunc func(ctx context.Context, image string) (*imageSource, error)
 }
@@ -90,6 +92,16 @@ func NewDockerImageEnumerator(image string, config Config) *DockerImageEnumerato
 		Image:  image,
 		config: config,
 	}
+}
+
+// child returns an enumerator for a manifest listed in the image's index.
+func (e *DockerImageEnumerator) child(digest v1.Hash) *DockerImageEnumerator {
+	image := NewDockerImageEnumerator(e.Image+"/manifests/"+digest.String(), e.config)
+	image.ProgressFunc = e.ProgressFunc
+	image.WarnFunc = e.WarnFunc
+	image.LayerState = e.LayerState
+	image.layerCounts = e.layerCounts
+	return image
 }
 
 // Enumerate fetches the image (registry pull / local tarball / OCI layout),
@@ -247,7 +259,7 @@ func (e *DockerImageEnumerator) scanLayer(ctx context.Context, layer v1.Layer, c
 }
 
 func (e *DockerImageEnumerator) scanLayerStream(ctx context.Context, layer v1.Layer, compressedDigest bool, callback blobCallback, retry bool) error {
-	if e.LayerState == nil {
+	if e.LayerState == nil && e.layerCounts == nil {
 		return e.readLayerStream(ctx, layer, compressedDigest, callback, retry)
 	}
 	digest, err := layer.Digest()
@@ -324,7 +336,7 @@ func (e *DockerImageEnumerator) openImage(ctx context.Context, image string) (*i
 	if err != nil {
 		return nil, fmt.Errorf("parsing image reference %q: %w", target, err)
 	}
-	puller, err := newDockerPuller(ref.Context().Registry, e.RegistryTLS)
+	puller, err := newDockerPuller(ref.Context().Registry, e.RegistryTLS, e.warn)
 	if err != nil {
 		return nil, err
 	}
@@ -338,12 +350,13 @@ func dockerNameOptions(tls *bool) []name.Option {
 	return nil
 }
 
-func newDockerPuller(registry name.Registry, tls *bool) (*remote.Puller, error) {
+func newDockerPuller(registry name.Registry, tls *bool, warn func(string, ...any)) (*remote.Puller, error) {
 	if err := netpolicy.Require("Docker registry access"); err != nil {
 		return nil, err
 	}
+	limiter := &dockerRateLimitTransport{next: artifactAcceptTransport{next: remote.DefaultTransport}, warn: warn}
 	opts := []remote.Option{
-		remote.WithTransport(artifactAcceptTransport{next: remote.DefaultTransport}),
+		remote.WithTransport(limiter),
 		remote.WithAuthFromKeychain(authn.DefaultKeychain),
 		remote.WithUserAgent(userAgent()),
 		remote.WithRetryBackoff(remote.Backoff{
@@ -359,11 +372,11 @@ func newDockerPuller(registry name.Registry, tls *bool) (*remote.Puller, error) 
 		if !*tls {
 			scheme = "http"
 		}
-		opts = append(opts, remote.WithTransport(registrySchemeTransport{
+		limiter.next = registrySchemeTransport{
 			scheme:   scheme,
 			registry: registry.RegistryStr(),
-			next:     artifactAcceptTransport{next: remote.DefaultTransport},
-		}))
+			next:     limiter.next,
+		}
 	}
 	return remote.NewPuller(opts...)
 }

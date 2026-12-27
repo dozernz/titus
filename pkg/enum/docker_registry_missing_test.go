@@ -88,7 +88,7 @@ func TestDockerRegistryMissingTags(t *testing.T) {
 				contents = append(contents, string(content))
 			}
 			return nil
-		})
+		}, nil)
 		require.NoError(t, err)
 		require.Equal(t, []string{"team/app:z-valid"}, contents)
 	})

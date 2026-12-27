@@ -2,6 +2,7 @@ package enum
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -70,6 +71,12 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 				err = fmt.Errorf("layer %s was not processed", digest)
 			}
 			entry.err = err
+			if errors.Is(err, errDockerRateLimited) {
+				// Only this image is skipped. Let a later one try again.
+				c.mu.Lock()
+				delete(c.layers, digest)
+				c.mu.Unlock()
+			}
 			close(entry.ready)
 		}
 	}()
@@ -104,9 +111,15 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 			return err
 		}
 		cached := owned[digest]
-		cached.records, cached.err = c.readLayer(ctx, image, src, layer, digest, callback)
+		records, err := c.readLayer(ctx, image, src, layer, digest, callback)
+		if err != nil {
+			// The deferred cleanup settles this entry with the error that failed
+			// the image, not the cancellation it causes in sibling layers.
+			return err
+		}
+		cached.records = records
 		close(cached.ready)
-		return cached.err
+		return nil
 	})
 	if err != nil {
 		return err

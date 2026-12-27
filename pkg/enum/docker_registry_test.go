@@ -145,7 +145,7 @@ func TestDockerRegistryEnumeration(t *testing.T) {
 			hubLayers = append(hubLayers, string(content))
 		}
 		return nil
-	})
+	}, nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"team/modern:latest"}, hubLayers)
 

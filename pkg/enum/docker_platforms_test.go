@@ -180,7 +180,8 @@ func TestDockerRegistryZIPAttestationPayload(t *testing.T) {
 	raw, err = json.Marshal(v1.IndexManifest{SchemaVersion: 2, MediaType: registrytypes.OCIImageIndex, Manifests: []v1.Descriptor{attestation}})
 	require.NoError(t, err)
 	index := add(raw, registrytypes.OCIImageIndex)
-	entries["docker/registry/v2/repositories/team/app/_manifests/tags/stable/current/link"] = []byte(index.Digest.String())
+	root, _, _ := strings.Cut(registryZIPBlobPath(index.Digest), "blobs/")
+	entries[root+"repositories/team/app/_manifests/tags/stable/current/link"] = []byte(index.Digest.String())
 
 	found := false
 	enumerator := NewDockerImageEnumerator(writeDockerRegistryZIPFixture(t, entries, false), Config{})

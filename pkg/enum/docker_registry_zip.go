@@ -60,6 +60,7 @@ func (e *DockerImageEnumerator) EnumerateRegistryZIPs(ctx context.Context, filen
 			repeated: repeated,
 		}
 	}
+	e.layerCounts = new(dockerLayerCounts)
 	for i, filename := range filenames {
 		if budget != nil && *budget == 0 {
 			break
@@ -71,8 +72,8 @@ func (e *DockerImageEnumerator) EnumerateRegistryZIPs(ctx context.Context, filen
 			return err
 		}
 	}
-	if e.ProgressFunc != nil && cache != nil && cache.reusedLayers > 0 {
-		e.ProgressFunc("Reused %d layer references from this scan", cache.reusedLayers)
+	if e.ProgressFunc != nil && cache != nil {
+		e.ProgressFunc("%s", e.layerCounts.summary(int64(cache.reusedLayers)))
 	}
 	return nil
 }
@@ -136,10 +137,11 @@ func (e *DockerImageEnumerator) enumerateRegistryZIP(ctx context.Context, filena
 			}
 		}
 		image := &DockerImageEnumerator{
-			Image:      filepath.ToSlash(filename) + "/" + tag,
-			WarnFunc:   e.WarnFunc,
-			config:     e.config,
-			LayerState: e.LayerState,
+			Image:       filepath.ToSlash(filename) + "/" + tag,
+			WarnFunc:    e.WarnFunc,
+			config:      e.config,
+			LayerState:  e.LayerState,
+			layerCounts: e.layerCounts,
 		}
 		if err := archive.scanManifest(ctx, image, digest, 0, make(map[v1.Hash]bool), callback); err != nil {
 			return fmt.Errorf("scanning %s in Docker registry ZIP %q: %w", tag, filename, err)

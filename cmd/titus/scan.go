@@ -465,7 +465,9 @@ func runScan(cmd *cobra.Command, args []string) error {
 	liveDockerScanAll := scanDockerScanAll && len(registryZIPs) == 0
 	compactDocker := liveDockerScanAll && !scanDockerStoreCleanProvenance
 	var dockerOutcomes *dockerBlobOutcomes
-	if liveDockerScanAll {
+	// Layers are read once per run, so their files' outcomes must be known when
+	// another image refers to the same layer.
+	if _, ok := enumerator.(*enum.DockerRegistryEnumerator); ok {
 		dockerOutcomes = newDockerBlobOutcomes()
 	}
 	var dockerLayers *dockerLayerProgress
@@ -561,7 +563,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 		if len(registryZIPs) > 0 {
 			return dockerEnumerator.EnumerateRegistryZIPs(ctx, registryZIPs, visit, recordDuplicate)
 		}
-		if registry, ok := enumerator.(*enum.DockerRegistryEnumerator); ok && scanDockerScanAll {
+		if registry, ok := enumerator.(*enum.DockerRegistryEnumerator); ok {
 			if compactDocker {
 				registry.KeepLayerBlob = dockerOutcomes.wait
 			}

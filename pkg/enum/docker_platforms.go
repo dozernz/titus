@@ -69,10 +69,7 @@ func (e *DockerImageEnumerator) scanPlatforms(ctx context.Context, src *imageSou
 			}
 			return err
 		}
-		image := NewDockerImageEnumerator(e.Image+"/manifests/"+child.Digest.String(), e.config)
-		image.ProgressFunc = e.ProgressFunc
-		image.WarnFunc = e.WarnFunc
-		image.LayerState = e.LayerState
+		image := e.child(child.Digest)
 		if err := image.scanPlatforms(ctx, childSource, callback, cache, depth+1); err != nil {
 			return err
 		}

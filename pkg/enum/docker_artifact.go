@@ -2,6 +2,7 @@ package enum
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -109,10 +110,7 @@ func (e *DockerImageEnumerator) scanArtifact(ctx context.Context, src *imageSour
 		if err != nil {
 			return err
 		}
-		childImage := NewDockerImageEnumerator(e.Image+"/manifests/"+child.Digest.String(), e.config)
-		childImage.ProgressFunc = e.ProgressFunc
-		childImage.WarnFunc = e.WarnFunc
-		childImage.LayerState = e.LayerState
+		childImage := e.child(child.Digest)
 		if childSource.Artifact != nil {
 			err = childImage.scanArtifact(ctx, childSource, callback, cache, depth+1)
 		} else if cache != nil {
@@ -182,7 +180,9 @@ func (e *DockerImageEnumerator) readArtifactDescriptor(ctx context.Context, src 
 					return err
 				}
 			}
-			cache.reusedLayers.Add(1)
+			if !config {
+				cache.reusedLayers.Add(1)
+			}
 			return nil
 		}
 	}
@@ -245,6 +245,12 @@ func (e *DockerImageEnumerator) readArtifactDescriptor(ctx context.Context, src 
 			records = kept
 		}
 		entry.records, entry.err = records, err
+		if errors.Is(err, errDockerRateLimited) {
+			// Let a later image try again.
+			cache.mu.Lock()
+			delete(cache.artifacts, key)
+			cache.mu.Unlock()
+		}
 		close(entry.ready)
 	}
 	return err
