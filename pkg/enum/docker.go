@@ -359,7 +359,7 @@ func newDockerPuller(registry name.Registry, tls *bool, warn func(string, ...any
 	if err := netpolicy.Require("Docker registry access"); err != nil {
 		return nil, err
 	}
-	limiter := &dockerRateLimitTransport{next: artifactAcceptTransport{next: remote.DefaultTransport}, warn: warn}
+	limiter := &dockerRateLimitTransport{next: artifactAcceptTransport{next: newDockerDownloadTransport(remote.DefaultTransport)}, warn: warn}
 	opts := []remote.Option{
 		remote.WithTransport(limiter),
 		remote.WithAuthFromKeychain(authn.DefaultKeychain),
@@ -573,10 +573,13 @@ func readTarFileContent(r io.Reader, size, maxSize int64) ([]byte, bool, error) 
 	if maxSize > 0 && size > maxSize {
 		return nil, false, nil
 	}
-	content, err := io.ReadAll(r)
-	if err != nil {
+	// Reserve the declared size, within reason in case the header is wrong.
+	var buffer bytes.Buffer
+	buffer.Grow(int(min(max(size, 0), 16<<20)) + bytes.MinRead)
+	if _, err := buffer.ReadFrom(r); err != nil {
 		return nil, false, err
 	}
+	content := buffer.Bytes()
 	if maxSize > 0 && int64(len(content)) > maxSize {
 		return nil, false, nil
 	}

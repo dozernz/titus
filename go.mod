@@ -25,7 +25,7 @@ require (
 	github.com/google/go-containerregistry v0.21.5
 	github.com/google/go-github/v57 v57.0.0
 	github.com/jackc/pgx/v5 v5.7.2
-	github.com/klauspost/compress v1.18.5
+	github.com/klauspost/compress v1.21.0
 	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
 	github.com/praetorian-inc/capability-sdk v0.0.0-20260908174325-de5f920e8132
 	github.com/sabhiram/go-gitignore v0.0.0-20210923224102-525f6e181f06

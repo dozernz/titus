@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"database/sql"
 	"encoding/json"
 	"encoding/xml"
@@ -16,6 +15,8 @@ import (
 	"unicode"
 
 	"github.com/bodgit/sevenzip"
+	"github.com/klauspost/compress/flate"
+	"github.com/klauspost/compress/gzip"
 	"github.com/ledongthuc/pdf"
 	_ "modernc.org/sqlite"
 )
@@ -565,6 +566,7 @@ func extractZIPWithState(content []byte, state *extractState) ([]ExtractedConten
 	if err != nil {
 		return nil, fmt.Errorf("failed to open zip: %w", err)
 	}
+	zipReader.RegisterDecompressor(zip.Deflate, flate.NewReader) // Faster than the standard library's.
 
 	var results []ExtractedContent
 

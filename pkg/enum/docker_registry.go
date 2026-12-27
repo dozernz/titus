@@ -403,7 +403,10 @@ func (e *DockerRegistryEnumerator) warn(format string, args ...any) {
 
 // Repository pagination remains sequential, but independent repositories can
 // list their tags concurrently. Keep results in repository order for scanning.
-const dockerTagInventoryWorkers = 8
+const dockerTagInventoryWorkers = 32
+
+// dockerTagMetadataWorkers bounds the manifest requests that enrich a listing.
+const dockerTagMetadataWorkers = 8
 
 func (e *DockerRegistryEnumerator) inventoryTags(ctx context.Context, repositories []name.Repository) ([][]DockerTag, error) {
 	return e.inventoryTagsWithMetadata(ctx, repositories, false)

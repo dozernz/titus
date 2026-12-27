@@ -27,7 +27,7 @@ func (e *DockerRegistryEnumerator) ListAllTags(ctx context.Context) ([]name.Repo
 		total += len(entries)
 	}
 	g, metadataCtx := errgroup.WithContext(ctx)
-	g.SetLimit(dockerTagInventoryWorkers)
+	g.SetLimit(dockerTagMetadataWorkers)
 	var mu sync.Mutex
 	completed := 0
 	e.progress("Fetched metadata for %d/%d tags", 0, total)

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:527428da84b6c4d2be7235eb5f2dbc2fccad95527238959ffd36f0b6db15649a",
+  "surfaceHash": "sha256:32b210f6bee8603245b8587e344c1f95a1c3f9e50b4eeedeb8073244c216b189",
   "commands": [
     {
       "path": "titus",
@@ -3253,6 +3253,12 @@
           "type": "bool",
           "default": "false",
           "usage": "Scan the newest tag of every repository at a Docker registry host or Docker Hub namespace"
+        },
+        {
+          "name": "docker-all-platforms",
+          "type": "bool",
+          "default": "false",
+          "usage": "Scan the layers of every platform of multi-platform registry images (default: one platform's layers, plus the manifest and config of the others)"
         },
         {
           "name": "docker-all-tags",

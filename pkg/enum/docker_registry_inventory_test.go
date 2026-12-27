@@ -69,7 +69,7 @@ func TestDockerTagInventoryParallel(t *testing.T) {
 		tags, err := registry.inventoryTags(ctx, repositories)
 		done <- result{tags, err}
 	}()
-	// All eight requests must enter before any is allowed to finish. This
+	// A full pool of requests must enter before any is allowed to finish. This
 	// verifies concurrency without relying on elapsed-time comparisons.
 	for range dockerTagInventoryWorkers {
 		select {
