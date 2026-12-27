@@ -275,6 +275,7 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 				}
 				tooLarge := false
 				if !missing && e.MaxImageBytes > 0 {
+					src.AllPlatforms = e.config.DockerAllPlatforms
 					size, err := dockerCompressedSize(scanCtx, src)
 					if err != nil {
 						return fmt.Errorf("checking compressed size of %s: %w", ref.Name(), err)
@@ -543,6 +544,7 @@ func (e *DockerRegistryEnumerator) scanImageWithCache(ctx context.Context, ref n
 	e.progress("Reading image %s: metadata and layer contents", ref.Name())
 	image := NewDockerImageEnumerator(ref.Name(), e.config)
 	image.ProgressFunc = e.progress
+	image.WarnFunc = e.warn
 	image.LayerState = e.LayerState
 	var err error
 	if cache == nil {
@@ -637,11 +639,21 @@ func dockerDescriptorImage(desc *remote.Descriptor) (*imageSource, error) {
 	if err := json.Unmarshal(raw, &resolved); err != nil {
 		return nil, err
 	}
+	var index *dockerIndex
+	if desc.MediaType.IsIndex() {
+		selected, err := img.Digest()
+		if err != nil {
+			return nil, err
+		}
+		if index, err = newDockerIndex(desc, selected); err != nil {
+			return nil, err
+		}
+	}
 	if resolved.isArtifact() {
 		resolved.Raw = raw
-		return &imageSource{Artifact: &resolved, ParallelLayers: true}, nil
+		return &imageSource{Artifact: &resolved, ParallelLayers: true, Index: index}, nil
 	}
-	return &imageSource{Image: img, ParallelLayers: true, Schema1: schema1}, nil
+	return &imageSource{Image: img, ParallelLayers: true, Schema1: schema1, Index: index}, nil
 }
 
 func dockerNonDefaultPlatform(desc *remote.Descriptor, defaultErr error) (v1.Image, error) {

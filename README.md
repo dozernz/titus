@@ -249,6 +249,12 @@ Legacy signatures and SBOMs without `artifactType` are recognized from non-files
 
 Registry tag listings can contain deleted or unavailable tags. Bulk scans warn and skip a tag when its initial manifest request returns HTTP 404 with the registry's `MANIFEST_UNKNOWN` error. `--docker-scan-all` reports the skipped count; progress and `--docker-image-limit` count attempted tags, including unavailable ones. Newest-image scans try the next available tag. An explicit single-image request still fails if its tag is missing, as do missing referenced manifests, configs, and layers.
 
+For a multi-platform image in a live registry, Titus scans the layers of one platform (`linux/amd64` when available), plus the index and the manifest and config of every other platform. Add `--docker-all-platforms` to scan the layers of every platform too, which downloads more; `--docker-limit-size` then counts all platforms. Indexes that contain attestations or other artifacts are always scanned in full, as are registry ZIPs. Findings from other platforms and from the index are located under `/manifests/sha256:…`. A platform missing from the registry is reported as a warning and skipped.
+
+```bash
+titus scan --docker --docker-all-platforms registry.example.com/team/app:latest
+```
+
 Interrupted live layer and artifact blob streams retry up to three total attempts with exponential backoff. A retry reopens the immutable blob and discards its already-read prefix before continuing, so earlier file callbacks are not replayed. Retrying can transfer the prefix again; it does not require buffering entire layers in memory or on disk. Cancellation, permanent errors, and exhausted retries still fail the scan.
 
 For example, this uses eight image workers, layer readers, and matching workers on an eight-core host:

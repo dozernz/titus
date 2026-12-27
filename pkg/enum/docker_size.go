@@ -100,18 +100,35 @@ func dockerCompressedSize(ctx context.Context, src *imageSource) (int64, error) 
 				return err
 			}
 		}
+		visitChild := func(child v1.Descriptor, optional bool) error {
+			if manifests[child.Digest] {
+				return nil
+			}
+			manifests[child.Digest] = true
+			ref := src.Reference.Context().Digest(child.Digest.String())
+			childSource, err := pullDockerImage(ctx, src.Puller, ref)
+			if err != nil {
+				if optional && dockerNotFound(err) {
+					return nil // The scan skips it too.
+				}
+				return err
+			}
+			childSource.AllPlatforms = src.AllPlatforms
+			return visit(childSource, depth+1)
+		}
 		if src.Artifact != nil {
 			for _, child := range src.Artifact.Manifests {
-				if manifests[child.Digest] {
-					continue
-				}
-				manifests[child.Digest] = true
-				ref := src.Reference.Context().Digest(child.Digest.String())
-				childSource, err := pullDockerImage(ctx, src.Puller, ref)
-				if err != nil {
+				if err := visitChild(child, false); err != nil {
 					return err
 				}
-				if err := visit(childSource, depth+1); err != nil {
+			}
+		}
+		if src.AllPlatforms && src.Index != nil {
+			for _, child := range src.Index.Others {
+				if !dockerPlatformManifest(child.MediaType) {
+					continue
+				}
+				if err := visitChild(child, true); err != nil {
 					return err
 				}
 			}

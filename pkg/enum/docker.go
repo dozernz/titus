@@ -49,6 +49,10 @@ type imageSource struct {
 	Artifact       *dockerArtifact
 	Puller         *remote.Puller
 	Reference      name.Reference
+	// Index is set when Image or Artifact was selected from a platform index.
+	Index *dockerIndex
+	// AllPlatforms counts the unselected platforms in dockerCompressedSize.
+	AllPlatforms bool
 }
 
 // DockerImageEnumerator enumerates scan blobs from a Docker / OCI image.
@@ -63,7 +67,8 @@ type DockerImageEnumerator struct {
 	RegistryMaxImageBytes int64
 	LayerState            *DockerLayerState
 
-	// WarnFunc receives warnings about unavailable foreign layers in a registry ZIP.
+	// WarnFunc receives warnings about unavailable foreign layers in a registry
+	// ZIP and unavailable platforms of a registry image.
 	WarnFunc func(string, ...any)
 
 	// ProgressFunc receives registry ZIP inventory and per-image progress.
@@ -110,6 +115,9 @@ func (e *DockerImageEnumerator) Enumerate(ctx context.Context, callback func(con
 }
 
 func (e *DockerImageEnumerator) enumerateImage(ctx context.Context, src *imageSource, callback blobCallback) error {
+	if err := e.scanPlatforms(ctx, src, callback, nil, 0); err != nil {
+		return err
+	}
 	if src.Artifact != nil {
 		return e.scanArtifact(ctx, src, callback, nil, 0)
 	}

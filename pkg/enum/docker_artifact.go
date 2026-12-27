@@ -111,6 +111,7 @@ func (e *DockerImageEnumerator) scanArtifact(ctx context.Context, src *imageSour
 		}
 		childImage := NewDockerImageEnumerator(e.Image+"/manifests/"+child.Digest.String(), e.config)
 		childImage.ProgressFunc = e.ProgressFunc
+		childImage.WarnFunc = e.WarnFunc
 		childImage.LayerState = e.LayerState
 		if childSource.Artifact != nil {
 			err = childImage.scanArtifact(ctx, childSource, callback, cache, depth+1)

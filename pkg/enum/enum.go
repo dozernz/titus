@@ -64,6 +64,11 @@ type Config struct {
 
 	// NumReaders is the number of parallel file readers (0 = runtime.NumCPU()).
 	NumReaders int
+
+	// DockerAllPlatforms scans the layers of every platform of a multi-platform
+	// registry image. Otherwise only one platform's layers are scanned, plus the
+	// manifest and config of the others.
+	DockerAllPlatforms bool
 }
 
 // withoutURL unwraps a *url.Error, which quotes the whole URL (credentials

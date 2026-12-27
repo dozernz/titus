@@ -71,6 +71,7 @@ var (
 	scanDockerImageLimit           int
 	scanDockerLimitSizeMB          int64
 	scanDockerStoreCleanProvenance bool
+	scanDockerAllPlatforms         bool
 	scanMaxFileSize                int64
 	scanContextLines               int
 	scanIncremental                bool
@@ -138,6 +139,7 @@ func init() {
 	scanCmd.Flags().IntVar(&scanDockerImageLimit, "docker-image-limit", 0, "Maximum tagged images to scan with --docker-scan-all (0 = unlimited; shared across registry ZIPs)")
 	scanCmd.Flags().Int64Var(&scanDockerLimitSizeMB, "docker-limit-size", 0, "Maximum compressed image size in MB for --docker-scan-all (1 MB = 1000000 bytes; 0 = unlimited)")
 	scanCmd.Flags().BoolVar(&scanDockerStoreCleanProvenance, "docker-store-clean-provenance", false, "With live --docker-scan-all, also store clean file locations (increases datastore size)")
+	scanCmd.Flags().BoolVar(&scanDockerAllPlatforms, "docker-all-platforms", false, "Scan the layers of every platform of multi-platform registry images (default: one platform's layers, plus the manifest and config of the others)")
 	scanCmd.MarkFlagsMutuallyExclusive("docker-all-tags", "docker-list-images", "docker-list-tags", "docker-list-all", "docker-all-images", "docker-scan-all")
 	scanEnumFlags.register(scanCmd.Flags())
 	scanCmd.Flags().IntVar(&scanContextLines, "context-lines", 3, "Lines of context before/after matches (0 to disable)")
@@ -270,6 +272,9 @@ func runScan(cmd *cobra.Command, args []string) error {
 	if parsedImage, ok := enum.ParseDockerImageReference(target); ok {
 		dockerImage = parsedImage
 		isDockerTarget = true
+	}
+	if scanDockerAllPlatforms && !isDockerTarget {
+		return fmt.Errorf("--docker-all-platforms requires a Docker image or registry scan")
 	}
 	var registryTLS *bool
 	if cmd.Flags().Changed("docker-ssl") {
@@ -1017,7 +1022,9 @@ var scanEnumFlags = enumFlags{
 }
 
 func enumConfigForTarget(target string) (enum.Config, error) {
-	return scanEnumFlags.config(target, scanSQLiteRowLimit, scanReaders)
+	config, err := scanEnumFlags.config(target, scanSQLiteRowLimit, scanReaders)
+	config.DockerAllPlatforms = scanDockerAllPlatforms
+	return config, err
 }
 
 func createEnumerator(target string, useGit bool) (enum.Enumerator, error) {

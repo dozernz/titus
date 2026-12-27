@@ -37,6 +37,9 @@ func newDockerRegistryLayerCache(config Config, repeated func(types.BlobID, int6
 }
 
 func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerImageEnumerator, src *imageSource, callback blobCallback) (err error) {
+	if err := image.scanPlatforms(ctx, src, callback, c, 0); err != nil {
+		return err
+	}
 	if src.Artifact != nil {
 		return image.scanArtifact(ctx, src, callback, c, 0)
 	}

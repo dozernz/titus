@@ -294,24 +294,7 @@ func (a *dockerRegistryZIP) scanManifest(ctx context.Context, image *DockerImage
 			}
 		}
 		for _, d := range append(append([]v1.Descriptor{}, manifest.Blobs...), manifest.Layers...) {
-			if err := image.scanTrackedLayer(ctx, d.Digest.String(), func() error {
-				entry := a.blobs[d.Digest]
-				if entry == nil {
-					return fmt.Errorf("artifact blob %s is missing from archive", d.Digest)
-				}
-				limit := image.config.MaxFileSize
-				if limit > 0 && entry.UncompressedSize64 > uint64(limit) {
-					return nil
-				}
-				if limit <= 0 {
-					limit = int64(entry.UncompressedSize64)
-				}
-				raw, err := readRegistryZIPEntry(entry, limit)
-				if err != nil {
-					return err
-				}
-				return image.emitArtifactBlob(ctx, raw, path.Join(dir, "blobs", d.Digest.String()), d, callback)
-			}); err != nil {
+			if err := a.scanArtifactBlob(ctx, image, dir, d, callback); err != nil {
 				return err
 			}
 		}
@@ -336,10 +319,31 @@ func (a *dockerRegistryZIP) scanManifest(ctx context.Context, image *DockerImage
 	default:
 		return fmt.Errorf("unsupported manifest schema version %d for %s", manifest.SchemaVersion, digest)
 	}
-	return a.scanLayers(ctx, image, manifest.Layers, callback)
+	return a.scanLayers(ctx, image, dir, manifest.Layers, callback)
 }
 
-func (a *dockerRegistryZIP) scanLayers(ctx context.Context, image *DockerImageEnumerator, descriptors []v1.Descriptor, callback blobCallback) error {
+func (a *dockerRegistryZIP) scanArtifactBlob(ctx context.Context, image *DockerImageEnumerator, dir string, d v1.Descriptor, callback blobCallback) error {
+	return image.scanTrackedLayer(ctx, d.Digest.String(), func() error {
+		entry := a.blobs[d.Digest]
+		if entry == nil {
+			return fmt.Errorf("artifact blob %s is missing from archive", d.Digest)
+		}
+		limit := image.config.MaxFileSize
+		if limit > 0 && entry.UncompressedSize64 > uint64(limit) {
+			return nil
+		}
+		if limit <= 0 {
+			limit = int64(entry.UncompressedSize64)
+		}
+		raw, err := readRegistryZIPEntry(entry, limit)
+		if err != nil {
+			return err
+		}
+		return image.emitArtifactBlob(ctx, raw, path.Join(dir, "blobs", d.Digest.String()), d, callback)
+	})
+}
+
+func (a *dockerRegistryZIP) scanLayers(ctx context.Context, image *DockerImageEnumerator, dir string, descriptors []v1.Descriptor, callback blobCallback) error {
 	layers := make([]v1.Layer, 0, len(descriptors))
 	pending := make(map[v1.Hash]*[]registryZIPRecord)
 	base := dockerArchivePath(image.Image, "")
@@ -379,8 +383,11 @@ func (a *dockerRegistryZIP) scanLayers(ctx context.Context, image *DockerImageEn
 			}
 			layers = append(layers, layer)
 		default:
-			// OCI artifacts can attach metadata blobs that are not filesystem layers.
-			// Their manifest and config have already been scanned.
+			// Attestations, signatures, and SBOMs can use an ordinary image
+			// config, with payloads that are not filesystem layers.
+			if err := a.scanArtifactBlob(ctx, image, dir, descriptor, callback); err != nil {
+				return err
+			}
 		}
 	}
 	err := image.scanLayers(ctx, layers, true, func(ctx context.Context, layer v1.Layer) error {
