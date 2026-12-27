@@ -33,7 +33,7 @@ func newDockerLayerProgress(s store.Store) *dockerLayerProgress {
 }
 
 func (p *dockerLayerProgress) hooks(incremental bool) *enum.DockerLayerState {
-	return &enum.DockerLayerState{
+	state := &enum.DockerLayerState{
 		Skip: func(ctx context.Context, digest string) (bool, error) {
 			if err := ctx.Err(); err != nil {
 				return false, err
@@ -56,6 +56,15 @@ func (p *dockerLayerProgress) hooks(incremental bool) *enum.DockerLayerState {
 			return p.publish()
 		},
 	}
+	if incremental {
+		state.Scanned = func(ctx context.Context, key string) (bool, error) {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			return p.store.DockerLayerScanned(key)
+		}
+	}
+	return state
 }
 
 func (p *dockerLayerProgress) complete(jobs []uint64, retries []uint64) error {

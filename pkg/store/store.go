@@ -61,6 +61,7 @@ type Store interface {
 	BlobExists(id types.BlobID) (bool, error)
 
 	// AddDockerLayer remembers a compressed layer digest without marking it done.
+	// The layer methods also accept the manifest keys used by pkg/enum.
 	AddDockerLayer(digest string) error
 	DockerLayerScanned(digest string) (bool, error)
 	MarkDockerLayerScanned(digest string) error

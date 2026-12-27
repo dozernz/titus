@@ -115,7 +115,7 @@ func TestDockerScanAllSharedLayerLocations(t *testing.T) {
 							require.NoError(t, err)
 							defer db.Close()
 							var layers int
-							require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM docker_layers WHERE scanned = 1").Scan(&layers))
+							require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM docker_layers WHERE scanned = 1 AND digest LIKE 'sha256:%'").Scan(&layers))
 							require.Equal(t, 1, layers)
 							id := types.ComputeBlobID(clean).Hex()
 							var blobs, provenance int

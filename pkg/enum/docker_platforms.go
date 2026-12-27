@@ -60,11 +60,20 @@ func (e *DockerImageEnumerator) scanPlatforms(ctx context.Context, src *imageSou
 			e.warn("Skipping %s in %s: unsupported manifest type %q", child.Digest, e.Image, child.MediaType)
 			continue
 		}
+		key := dockerPlatformKey(child.Digest, e.config.DockerAllPlatforms)
+		done, err := e.LayerState.scanned(ctx, key)
+		if err != nil {
+			return err
+		}
+		if done {
+			continue
+		}
 		childSource, err := pullDockerImage(ctx, src.Puller, src.Reference.Context().Digest(child.Digest.String()))
 		if err != nil {
 			if dockerNotFound(err) {
 				// Partial mirrors keep the index but not every platform.
 				e.warn("Skipping unavailable platform %s in %s: %v", child.Digest, e.Image, err)
+				e.incomplete = true
 				continue
 			}
 			return err
@@ -81,6 +90,7 @@ func (e *DockerImageEnumerator) scanPlatforms(ctx context.Context, src *imageSou
 			err = image.emitImageMetadata(ctx, childSource, callback)
 			if dockerNotFound(err) {
 				e.warn("Skipping unavailable config of platform %s in %s: %v", child.Digest, e.Image, err)
+				image.incomplete = true
 				err = nil
 			}
 		case cache != nil:
@@ -90,6 +100,11 @@ func (e *DockerImageEnumerator) scanPlatforms(ctx context.Context, src *imageSou
 		}
 		if err != nil {
 			return fmt.Errorf("scanning platform %s: %w", child.Digest, err)
+		}
+		if image.incomplete {
+			e.incomplete = true
+		} else if err := e.LayerState.complete(ctx, key); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -51,6 +51,8 @@ type imageSource struct {
 	Reference      name.Reference
 	// Index is set when Image or Artifact was selected from a platform index.
 	Index *dockerIndex
+	// Digest is the manifest or index the reference points to.
+	Digest v1.Hash
 	// AllPlatforms counts the unselected platforms in dockerCompressedSize.
 	AllPlatforms bool
 }
@@ -75,6 +77,9 @@ type DockerImageEnumerator struct {
 	ProgressFunc func(string, ...any)
 
 	layerCounts *dockerLayerCounts
+	// incomplete is set when unavailable content was skipped, so that a later
+	// incremental scan tries the image again.
+	incomplete bool
 
 	config   Config
 	openFunc func(ctx context.Context, image string) (*imageSource, error)

@@ -121,6 +121,7 @@ func (e *DockerImageEnumerator) scanArtifact(ctx context.Context, src *imageSour
 		if err != nil {
 			return err
 		}
+		e.incomplete = e.incomplete || childImage.incomplete
 	}
 	if a.Config.Digest != (v1.Hash{}) {
 		if err := e.scanArtifactDescriptor(ctx, src, a.Config, true, callback, cache); err != nil {

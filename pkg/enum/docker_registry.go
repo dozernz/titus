@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -53,6 +54,9 @@ type DockerRegistryEnumerator struct {
 	KeepLayerBlob func(context.Context, types.BlobID) (bool, error)
 	progressMu    sync.Mutex
 	layerCounts   *dockerLayerCounts
+	checkTags     bool        // look for unchanged images before fetching them
+	headFailed    atomic.Bool // the registry does not support those checks
+	recent        *dockerRecentImages
 
 	puller       *remote.Puller
 	registry     name.Registry
@@ -148,6 +152,13 @@ func (e *DockerRegistryEnumerator) Enumerate(ctx context.Context, callback blobC
 func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, callback blobCallback, repeated func(types.BlobID, int64, types.Provenance) error) error {
 	var cache *dockerRegistryLayerCache
 	e.layerCounts = new(dockerLayerCounts)
+	// Remote images hold the context they were opened with, so start afresh.
+	e.recent = new(dockerRecentImages)
+	var err error
+	e.checkTags, err = e.LayerState.scanned(ctx, dockerManifestsKey)
+	if err != nil {
+		return err
+	}
 	if repeated != nil {
 		cache = newDockerRegistryLayerCache(e.config, repeated, e.KeepLayerBlob)
 	}
@@ -224,7 +235,15 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 			for j, tag := range tags {
 				ref := repo.Tag(tag.Name)
 				e.progress("Tag %d/%d %s: fetching image metadata", j+1, len(tags), ref.Name())
-				src, err := pullDockerImage(ctx, e.puller, ref)
+				unchanged, err := e.unchanged(ctx, ref)
+				if unchanged {
+					e.progress("%d/%d images processed", j+1, len(tags))
+					continue
+				}
+				var src *imageSource
+				if err == nil {
+					src, err = e.pullTag(ctx, ref)
+				}
 				if errors.Is(err, errDockerTagMissing) {
 					missingTags++
 					e.warn("Skipping unavailable tag %s: %v", ref.Name(), err)
@@ -276,6 +295,7 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 	missingTags := 0
 	oversized := 0
 	rateLimited := 0
+	unchangedImages := 0
 	completed := make([]int, len(repositories))
 	for i, repo := range repositories {
 		if len(tags[i]) == 0 {
@@ -291,14 +311,18 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 				}
 				ref := repo.Tag(tag.Name)
 				e.progress("Tag %d/%d %s: fetching image metadata", j+1, len(tags[i]), ref.Name())
-				src, err := pullDockerImage(scanCtx, e.puller, ref)
+				unchanged, err := e.unchanged(scanCtx, ref)
+				var src *imageSource
+				if err == nil && !unchanged {
+					src, err = e.pullTag(scanCtx, ref)
+				}
 				missing := errors.Is(err, errDockerTagMissing)
 				limited := errors.Is(err, errDockerRateLimited)
 				if err != nil && !missing && !limited {
 					return err
 				}
 				tooLarge := false
-				if err == nil && e.MaxImageBytes > 0 {
+				if err == nil && !unchanged && e.MaxImageBytes > 0 {
 					src.AllPlatforms = e.config.DockerAllPlatforms
 					var size int64
 					size, err = dockerCompressedSize(scanCtx, src)
@@ -313,7 +337,7 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 				}
 				if missing {
 					e.warn("Skipping unavailable tag %s: %v", ref.Name(), err)
-				} else if !tooLarge && !limited {
+				} else if !tooLarge && !limited && !unchanged {
 					err = e.scanImageWithCache(scanCtx, ref, src, callback, cache)
 					limited = errors.Is(err, errDockerRateLimited)
 					if err != nil && !limited {
@@ -332,6 +356,8 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 					e.progress("Skipped unavailable tag %d/%d %s", j+1, len(tags[i]), ref.Name())
 				} else if limited {
 					rateLimited++
+				} else if unchanged {
+					unchangedImages++
 				} else if tooLarge {
 					oversized++
 				} else {
@@ -348,12 +374,13 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 	if err := g.Wait(); err != nil {
 		return err
 	}
+	scanned := processed - missingTags - oversized - rateLimited - unchangedImages
 	if missingTags > 0 {
-		e.warn("Scanned %d images; skipped %d unavailable tag manifests", processed-missingTags-oversized-rateLimited, missingTags)
+		e.warn("Scanned %d images; skipped %d unavailable tag manifests", scanned, missingTags)
 	}
 	e.warnRateLimited(rateLimited)
 	if oversized > 0 {
-		e.progress("Scanned %d images; skipped %d oversized images", processed-missingTags-oversized-rateLimited, oversized)
+		e.progress("Scanned %d images; skipped %d oversized images", scanned, oversized)
 	}
 	return ctx.Err()
 }
@@ -572,7 +599,7 @@ func (e *DockerRegistryEnumerator) datedImage(ctx context.Context, ref name.Tag)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("opening image %s: %w", ref, err)
 	}
-	src.Puller, src.Reference = e.puller, ref
+	src.Puller, src.Reference, src.Digest = e.puller, ref, desc.Digest
 	timestamp, err := dockerTagCreated(src, desc.Manifest)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("reading creation date for %s: %w", ref, err)
@@ -596,8 +623,78 @@ func (e *DockerRegistryEnumerator) scanImageWithCache(ctx context.Context, ref n
 	if err != nil {
 		return fmt.Errorf("scanning Docker image %s: %w", ref, err)
 	}
+	if !image.incomplete && src.Digest != (v1.Hash{}) {
+		for _, key := range []string{dockerManifestsKey, dockerManifestKey(src.Digest, e.config.DockerAllPlatforms)} {
+			if err := e.LayerState.complete(ctx, key); err != nil {
+				return err
+			}
+		}
+	}
 	e.progress("Finished reading image %s", ref.Name())
 	return nil
+}
+
+// unchanged reports whether an earlier scan covered everything ref points to.
+// A HEAD request returns the manifest digest, which identifies the config,
+// layers, and platforms as well.
+func (e *DockerRegistryEnumerator) unchanged(ctx context.Context, ref name.Tag) (bool, error) {
+	if !e.checkTags || e.headFailed.Load() {
+		return false, nil
+	}
+	desc, err := e.puller.Head(ctx, ref)
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, errDockerRateLimited) || errors.Is(err, errDockerRateLimitQuit) {
+			return false, fmt.Errorf("checking %s: %w", ref, err)
+		}
+		if !dockerNotFound(err) {
+			// HEAD or its digest header is unsupported. Fetch manifests instead.
+			e.headFailed.Store(true)
+		}
+		return false, nil
+	}
+	done, err := e.LayerState.scanned(ctx, dockerManifestKey(desc.Digest, e.config.DockerAllPlatforms))
+	if done {
+		e.layerCounts.images.Add(1)
+	}
+	return done, err
+}
+
+// pullTag is pullDockerImage, reusing the config of a recently read image when
+// several tags point to the same manifest.
+func (e *DockerRegistryEnumerator) pullTag(ctx context.Context, ref name.Tag) (*imageSource, error) {
+	src, err := pullDockerImage(ctx, e.puller, ref)
+	if err == nil && src.Image != nil {
+		src.Image = e.recent.share(src.Digest, src.Image)
+	}
+	return src, err
+}
+
+// dockerRecentImages remembers a bounded number of images by manifest digest.
+// Images fetch their config once and then keep it.
+type dockerRecentImages struct {
+	mu     sync.Mutex
+	images map[v1.Hash]v1.Image
+	order  []v1.Hash
+}
+
+const maxDockerRecentImages = 256
+
+func (r *dockerRecentImages) share(digest v1.Hash, image v1.Image) v1.Image {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if known, ok := r.images[digest]; ok {
+		return known
+	}
+	if r.images == nil {
+		r.images = make(map[v1.Hash]v1.Image)
+	}
+	if len(r.order) >= maxDockerRecentImages {
+		delete(r.images, r.order[0])
+		r.order = r.order[1:]
+	}
+	r.images[digest] = image
+	r.order = append(r.order, digest)
+	return image
 }
 
 func pullDockerImage(ctx context.Context, puller *remote.Puller, ref name.Reference) (*imageSource, error) {
@@ -609,7 +706,7 @@ func pullDockerImage(ctx context.Context, puller *remote.Puller, ref name.Refere
 	if err != nil {
 		return nil, fmt.Errorf("opening image %q: %w", ref, err)
 	}
-	src.Puller, src.Reference = puller, ref
+	src.Puller, src.Reference, src.Digest = puller, ref, desc.Digest
 	return src, nil
 }
 

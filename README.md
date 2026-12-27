@@ -257,6 +257,8 @@ titus scan --docker --docker-all-platforms registry.example.com/team/app:latest
 
 When a registry answers HTTP 429, Titus pauses its requests and retries after 10, 20, 40, and 60 seconds. If a request is still rate-limited, bulk scans skip that image with a warning and continue; a single-image scan fails. A run stops with an error once it has been rate-limited more than 10 times, counting concurrent requests rejected together as one. Findings stored so far are kept, and rerunning with `--incremental` skips layers that were already completed.
 
+With `--incremental`, `--docker-scan-all` and `--docker-all-tags` skip tags whose manifest an earlier scan already covered in full. Titus sends one `HEAD` request per tag to compare its current digest, and fetches the manifest and config only when the digest is new. The first incremental run after upgrading records the digests. Registries that do not report digests this way are scanned as before. A new tag for an already scanned manifest is not added to the locations of its findings. Changing `--docker-all-platforms` checks every image again.
+
 Interrupted live layer and artifact blob streams retry up to three total attempts with exponential backoff. A retry reopens the immutable blob and discards its already-read prefix before continuing, so earlier file callbacks are not replayed. Retrying can transfer the prefix again; it does not require buffering entire layers in memory or on disk. Cancellation, permanent errors, and exhausted retries still fail the scan.
 
 For example, this uses eight image workers, layer readers, and matching workers on an eight-core host:
