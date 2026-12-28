@@ -73,9 +73,10 @@ func loadData(storePath string) (*exploreData, error) {
 	// the same blob share one copy of its locations.
 	blobs := make(blobCache)
 	rows := make([]*findingRow, 0, len(findings))
-	for _, f := range findings {
+	for i, f := range findings {
 		fMatches := matchesByFinding[f.ID]
 		row := buildFindingRowWith(f, fMatches, ruleMap, s, blobs)
+		row.Seq = i // GetFindings returns findings in the order they were stored.
 		rows = append(rows, row)
 	}
 

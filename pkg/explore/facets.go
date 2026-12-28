@@ -367,6 +367,7 @@ func (fs *facetState) updateCounts(findings []*findingRow) {
 // Built from types.Finding + types.Match data.
 type findingRow struct {
 	FindingID        string
+	Seq              int // position in the order findings were stored; higher is newer
 	RuleID           string
 	RuleName         string
 	Categories       []string

@@ -1135,7 +1135,7 @@ ANNOTATIONS
   c                 Add/edit comment
 
 VIEWS
-  s                 Cycle sort column
+  s                 Cycle sort: newest first (the default), then each column
   e                 Expand/collapse long values and locations in details
                     (or click a "more"/"hide" line)
   o                 Open source (pager for files, overlay for git)

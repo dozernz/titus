@@ -116,8 +116,8 @@ func TestFindingsPane_S1_LocationSortUnknownAfterKnownAndStable(t *testing.T) {
 	known := func(name string, occs ...types.Occurrence) *findingRow {
 		return &findingRow{RuleName: name, Matches: []*matchRow{{Occurrences: occs}}}
 	}
-	// The known rows sort last by name, so the name order newFindingsPane
-	// starts from puts every unknown row before its known peer: a count-only
+	// The known rows sort last by name, so the name order that the pane
+	// is in first puts every unknown row before its known peer: a count-only
 	// sort would leave them there.
 	rows := []*findingRow{
 		unknown("a1a", occWeb),
@@ -128,6 +128,8 @@ func TestFindingsPane_S1_LocationSortUnknownAfterKnownAndStable(t *testing.T) {
 		unknown("a0b"),
 	}
 	fp := newFindingsPane(rows)
+	fp.sortBy = sortByRuleName
+	fp.sort()
 	if got := rowNames(fp.rows); !slices.Equal(got, []string{"a0a", "a0b", "a1a", "a1b", "z0", "z1"}) {
 		t.Fatalf("fixture: initial order = %q, want name order", got)
 	}

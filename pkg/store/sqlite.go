@@ -214,7 +214,7 @@ func (s *SQLiteStore) AddFinding(f *types.Finding) error {
 }
 
 func (s *SQLiteStore) GetFindings() ([]*types.Finding, error) {
-	rows, err := s.e.Query("SELECT structural_id, rule_id, groups_json, score_final, score_base, score_suggested_severity, score_applied_json, owner_json, resources_json FROM findings")
+	rows, err := s.e.Query("SELECT structural_id, rule_id, groups_json, score_final, score_base, score_suggested_severity, score_applied_json, owner_json, resources_json FROM findings ORDER BY id")
 	if err != nil {
 		return nil, err
 	}

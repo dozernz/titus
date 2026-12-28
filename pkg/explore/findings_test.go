@@ -158,6 +158,7 @@ func TestFindingsPane_SortKeyKeepsSelectedFinding(t *testing.T) {
 	a, b := selectionFixture()
 	fp := newFindingsPane([]*findingRow{a, b}) // rule name asc: a, b
 	fp.focused = true
+	fp.sortBy = sortByRuleName
 	fp.cursor = slices.Index(fp.rows, a)
 
 	fp, _ = fp.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})

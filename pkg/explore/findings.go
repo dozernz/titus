@@ -18,7 +18,8 @@ import (
 type sortField int
 
 const (
-	sortByRuleName sortField = iota
+	sortByNewest sortField = iota // the default
+	sortByRuleName
 	sortByMatches
 	sortByValidation
 	sortByConfidence
@@ -27,7 +28,7 @@ const (
 )
 
 var sortFieldNames = [sortFieldCount]string{
-	"Rule Name", "Locations", "Validation", "Confidence", "Status",
+	"Newest", "Rule Name", "Locations", "Validation", "Confidence", "Status",
 }
 
 // maxRuleNameWidth caps the Rule Name column.
@@ -219,6 +220,8 @@ func (fp findingsPane) Update(msg tea.Msg) (findingsPane, tea.Cmd) {
 func (fp *findingsPane) sort() {
 	var compare func(a, b *findingRow) int
 	switch fp.sortBy {
+	case sortByNewest:
+		compare = func(a, b *findingRow) int { return cmp.Compare(b.Seq, a.Seq) }
 	case sortByRuleName:
 		compare = func(a, b *findingRow) int { return cmp.Compare(a.RuleName, b.RuleName) }
 	case sortByMatches:

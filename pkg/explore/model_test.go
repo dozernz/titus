@@ -249,6 +249,7 @@ func TestModel_SortKeyKeepsDetailsOnHighlightedRow(t *testing.T) {
 	if m.findings.selectedFinding() != a || m.details.finding != a {
 		t.Fatalf("fixture: want a selected and shown first")
 	}
+	m.findings.sortBy = sortByRuleName // s moves on to Locations
 
 	next, _ := m.Update(runeKey('s'))
 	m = next.(Model)

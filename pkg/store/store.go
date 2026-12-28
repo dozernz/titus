@@ -51,7 +51,7 @@ type Store interface {
 	// GetAllMatches retrieves all matches (for JSON export).
 	GetAllMatches() ([]*types.Match, error)
 
-	// GetFindings retrieves all findings (for reporting).
+	// GetFindings retrieves all findings, oldest first (for reporting).
 	GetFindings() ([]*types.Finding, error)
 
 	// FindingExists checks if a finding with this structural ID exists.
