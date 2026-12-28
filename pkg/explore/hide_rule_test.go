@@ -71,7 +71,7 @@ func TestModel_HideRule(t *testing.T) {
 	// The same key in the filters pane shows a rule again.
 	m.setFocus(paneFilters)
 	m.filters.cursor = 2 // category, A, B
-	require.Equal(t, "B rule", m.filters.currentRule())
+	require.Equal(t, "B rule", m.filters.currentHideable().Value)
 	m = send(t, m, minus)
 	assert.Equal(t, []string{"B rule", "B rule"}, visibleRules(m))
 

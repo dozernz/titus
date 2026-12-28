@@ -38,7 +38,7 @@ type facetValue struct {
 	Value    string
 	Count    int
 	Selected bool
-	Excluded bool // hides matching findings; only rules can be excluded
+	Excluded bool // hidden by the user; only rules and images can be
 }
 
 // facetState holds the complete filter state.
@@ -116,14 +116,74 @@ func (fs *facetState) selectedValues(id facetID) map[string]bool {
 	return selected
 }
 
-// locationSelection returns the facetKey values selected in the Repository and
-// Image facets together, the selection that narrows locations.
-func (fs *facetState) locationSelection() map[string]bool {
-	sel := fs.selectedValues(facetRepository)
-	for image := range fs.selectedValues(facetImage) {
-		sel[dockerScheme+image] = true
+// locationFilter narrows locations by facetKey. It holds either the selected
+// keys, all true, which shows only their locations, or the hidden keys, all
+// false, which shows every other location. Empty shows every location.
+type locationFilter map[string]bool
+
+// selecting reports whether the filter holds selected keys.
+func (lf locationFilter) selecting() bool {
+	for _, selected := range lf {
+		return selected // The values are all the same.
 	}
-	return sel
+	return false
+}
+
+// shows reports whether o is visible under the filter. A location with no facet
+// key is hidden by a selection only.
+func (lf locationFilter) shows(o types.Occurrence) bool {
+	if len(lf) == 0 {
+		return true
+	}
+	k := facetKey(o)
+	if selected, ok := lf[k]; ok && k != "" {
+		return selected
+	}
+	return !lf.selecting()
+}
+
+// hidesMatch reports whether no location of m is visible under the filter. A
+// match whose locations failed to load or were truncated is never hidden: the
+// missing locations may be visible, and its warning must be (S1).
+func (lf locationFilter) hidesMatch(m *matchRow) bool {
+	if len(lf) == 0 || matchLocationsUnknown(m) {
+		return false
+	}
+	if len(m.Occurrences) == 0 {
+		return lf.selecting()
+	}
+	return !slices.ContainsFunc(m.Occurrences, lf.shows)
+}
+
+// inHiddenImages reports whether f was found in hidden images only. A selection
+// is left to matchesSelections.
+func (lf locationFilter) inHiddenImages(f *findingRow) bool {
+	if len(lf) == 0 || lf.selecting() || len(f.Images) == 0 {
+		return false
+	}
+	// Checked by name first, which is cheaper than testing every location.
+	for _, image := range f.Images {
+		if _, hidden := lf[dockerScheme+image]; !hidden {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(f.Matches, func(m *matchRow) bool { return !lf.hidesMatch(m) })
+}
+
+// locationFilter returns the filter that the Repository and Image facets put on
+// locations. Hidden images matter only without a selection, because a hidden
+// value is never selected.
+func (fs *facetState) locationFilter() locationFilter {
+	lf := locationFilter(fs.selectedValues(facetRepository))
+	for image := range fs.selectedValues(facetImage) {
+		lf[dockerScheme+image] = true
+	}
+	if len(lf) == 0 {
+		for image := range fs.excludedValues(facetImage) {
+			lf[dockerScheme+image] = false
+		}
+	}
+	return lf
 }
 
 // hasActiveFilters returns true if any facet has selections.
@@ -138,10 +198,10 @@ func (fs *facetState) hasActiveFilters() bool {
 	return false
 }
 
-// excludedRules returns the names of the hidden rules.
-func (fs *facetState) excludedRules() map[string]bool {
+// excludedValues returns the set of hidden values of a facet.
+func (fs *facetState) excludedValues(id facetID) map[string]bool {
 	excluded := make(map[string]bool)
-	for _, v := range fs.Values[facetRuleName] {
+	for _, v := range fs.Values[id] {
 		if v.Excluded {
 			excluded[v.Value] = true
 		}
@@ -149,20 +209,17 @@ func (fs *facetState) excludedRules() map[string]bool {
 	return excluded
 }
 
-// toggleExcluded hides or shows a rule and reports whether it is now hidden.
-// A rule cannot be both selected and hidden.
-func (fs *facetState) toggleExcluded(rule string) bool {
-	for _, v := range fs.Values[facetRuleName] {
-		if v.Value == rule {
-			v.Excluded = !v.Excluded
-			v.Selected = false
-			return v.Excluded
+// value returns the facet value with the given name, or nil.
+func (fs *facetState) value(id facetID, name string) *facetValue {
+	for _, v := range fs.Values[id] {
+		if v.Value == name {
+			return v
 		}
 	}
-	return false
+	return nil
 }
 
-// resetAll deselects all facet values and shows hidden rules again.
+// resetAll deselects all facet values and shows hidden ones again.
 func (fs *facetState) resetAll() {
 	for _, values := range fs.Values {
 		for _, v := range values {
@@ -175,7 +232,8 @@ func (fs *facetState) resetAll() {
 // matchesFinding returns true if a finding passes all active filters.
 // Within a facet: OR (union). Across facets: AND (intersection).
 func (fs *facetState) matchesFinding(f *findingRow) bool {
-	return matchesSelections(f, fs.selections()) && !fs.excludedRules()[f.RuleName]
+	return matchesSelections(f, fs.selections()) && !fs.excludedValues(facetRuleName)[f.RuleName] &&
+		!fs.locationFilter().inHiddenImages(f)
 }
 
 // selections returns the selected values of every facet, for testing many
@@ -239,7 +297,8 @@ func matchesSelections(f *findingRow, sels map[facetID]map[string]bool) bool {
 }
 
 // updateCounts recounts facet values based on currently visible findings. A
-// hidden rule keeps the count of the findings that showing it would bring back.
+// hidden rule keeps the count of the findings that showing it would bring back,
+// and a hidden image the count of the findings in it.
 func (fs *facetState) updateCounts(findings []*findingRow) {
 	// Reset counts
 	for _, values := range fs.Values {
@@ -252,12 +311,21 @@ func (fs *facetState) updateCounts(findings []*findingRow) {
 	repositories := make(map[string]int)
 	images := make(map[string]int)
 	sels := fs.selections()
-	excluded := fs.excludedRules()
+	excluded := fs.excludedValues(facetRuleName)
+	locations := fs.locationFilter()
 	for _, f := range findings {
 		if !matchesSelections(f, sels) {
 			continue
 		}
-		// Increment counts for this finding's facet values
+		if !excluded[f.RuleName] {
+			for _, image := range f.Images {
+				images[image]++
+			}
+		}
+		if locations.inHiddenImages(f) {
+			continue
+		}
+		// Increment counts for this finding's other facet values
 		for _, v := range fs.Values[facetRuleName] {
 			if v.Value == f.RuleName {
 				v.Count++
@@ -285,9 +353,6 @@ func (fs *facetState) updateCounts(findings []*findingRow) {
 		}
 		for _, repo := range f.Repositories {
 			repositories[repo]++
-		}
-		for _, image := range f.Images {
-			images[image]++
 		}
 	}
 	for _, v := range fs.Values[facetRepository] {
@@ -357,17 +422,15 @@ func facetKey(o types.Occurrence) string {
 	return cmp.Or(imageKey(o), o.Repository, o.Source)
 }
 
-// visibleOccurrences returns the occurrences shown under the Repository and
-// Image facet selection (see locationSelection). An empty selection shows all of them (the input slice itself). A
-// non-empty selection shows only occurrences whose facetKey is selected, so it
-// hides those with no facet key.
-func visibleOccurrences(occs []types.Occurrence, sel map[string]bool) []types.Occurrence {
-	if len(sel) == 0 {
+// visibleOccurrences returns the occurrences shown under the filter. An empty
+// filter shows all of them (the input slice itself).
+func visibleOccurrences(occs []types.Occurrence, lf locationFilter) []types.Occurrence {
+	if len(lf) == 0 {
 		return occs
 	}
 	var vis []types.Occurrence
 	for _, o := range occs {
-		if k := facetKey(o); k != "" && sel[k] {
+		if lf.shows(o) {
 			vis = append(vis, o)
 		}
 	}

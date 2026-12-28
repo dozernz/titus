@@ -25,7 +25,7 @@ If omitted, defaults to titus.ds in the current directory.
 Features:
   - Three-pane layout: filters, findings table, match details
   - Faceted search by rule name, category, validation status, repository, and Docker image
-  - Hide every finding of a noisy rule (- or right-click)
+  - Hide noisy rules (-) and container images (i), or right-click them in the filters
   - Accept/reject annotations with comments
   - Vi-style navigation (hjkl, Ctrl-f/b, g/G)
   - Source viewer for matched content

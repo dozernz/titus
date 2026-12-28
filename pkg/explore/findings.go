@@ -44,9 +44,9 @@ type findingsPane struct {
 	focused bool
 	sortBy  sortField
 	sortAsc bool
-	// repoFilter is the Repository facet selection; the count column and its
+	// repoFilter is the Repository and Image facet filter; the count column and its
 	// sort count only locations visible under it.
-	repoFilter map[string]bool
+	repoFilter locationFilter
 	// counts caches locationCount per finding under repoFilter. It is a new
 	// map whenever the filter changes, never cleared in place, so copies of
 	// the pane with different filters keep their own counts. A row change
@@ -80,11 +80,11 @@ func newFindingsPane(rows []*findingRow) findingsPane {
 	return fp
 }
 
-// setRepoFilter sets the Repository facet selection that the count column
-// counts under. Call it before setFilteredRows when the selection changes.
+// setRepoFilter sets the Repository and Image facet filter that the count column
+// counts under. Call it before setFilteredRows when the filter changes.
 // Callers pass a fresh map and never modify it afterwards.
-func (fp *findingsPane) setRepoFilter(sel map[string]bool) {
-	fp.repoFilter = sel
+func (fp *findingsPane) setRepoFilter(lf locationFilter) {
+	fp.repoFilter = lf
 	fp.counts = make(map[*findingRow]int)
 }
 
@@ -149,18 +149,17 @@ func (fp *findingsPane) restoreCursor(sel *findingRow) {
 	fp.ensureVisible()
 }
 
-// skipRule moves the cursor to the nearest row of another rule, preferring a
-// later one, so that hiding a rule keeps the user's place in the table.
-func (fp *findingsPane) skipRule(rule string) {
-	other := func(i int) bool { return fp.rows[i].RuleName != rule }
+// skipHidden moves the cursor to the nearest row that is still shown, preferring
+// a later one, so that hiding a rule or image keeps the user's place in the table.
+func (fp *findingsPane) skipHidden(shown func(*findingRow) bool) {
 	for i := max(0, fp.cursor); i < len(fp.rows); i++ {
-		if other(i) {
+		if shown(fp.rows[i]) {
 			fp.cursor = i
 			return
 		}
 	}
 	for i := min(fp.cursor, len(fp.rows)) - 1; i >= 0; i-- {
-		if other(i) {
+		if shown(fp.rows[i]) {
 			fp.cursor = i
 			return
 		}

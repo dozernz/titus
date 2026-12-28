@@ -22,6 +22,7 @@ type keyMap struct {
 	ToggleFilter key.Binding
 	ResetFilter  key.Binding
 	HideRule     key.Binding
+	HideImage    key.Binding
 
 	// Annotations
 	Accept     key.Binding
@@ -111,6 +112,10 @@ var defaultKeys = keyMap{
 	HideRule: key.NewBinding(
 		key.WithKeys("-"),
 		key.WithHelp("-", "hide rule"),
+	),
+	HideImage: key.NewBinding(
+		key.WithKeys("i"),
+		key.WithHelp("i", "hide image"),
 	),
 	Accept: key.NewBinding(
 		key.WithKeys("a"),

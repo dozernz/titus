@@ -135,7 +135,7 @@ func (fp *filterPane) toggleCurrent() {
 		if item.ValueIdx < len(values) {
 			v := values[item.ValueIdx]
 			if v.Excluded {
-				v.Excluded = false // Show a hidden rule before it can be selected.
+				v.Excluded = false // Show a hidden value before it can be selected.
 			} else {
 				v.Selected = !v.Selected
 			}
@@ -143,16 +143,17 @@ func (fp *filterPane) toggleCurrent() {
 	}
 }
 
-// currentRule returns the rule name under the cursor, or "" on other items.
-func (fp filterPane) currentRule() string {
+// currentHideable returns the rule or image under the cursor, or nil on other
+// items.
+func (fp filterPane) currentHideable() *facetValue {
 	if fp.cursor < 0 || fp.cursor >= len(fp.items) {
-		return ""
+		return nil
 	}
 	item := fp.items[fp.cursor]
-	if item.Kind != filterItemValue || item.FacetID != facetRuleName {
-		return ""
+	if item.Kind != filterItemValue || (item.FacetID != facetRuleName && item.FacetID != facetImage) {
+		return nil
 	}
-	return item.Label
+	return fp.facets.Values[item.FacetID][item.ValueIdx]
 }
 
 func (fp filterPane) View() string {

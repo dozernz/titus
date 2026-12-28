@@ -195,7 +195,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.excludeCursor = 0
 			return m, nil
 		case keyMatches(msg, defaultKeys.HideRule):
-			cmd := m.toggleHiddenRule()
+			cmd := m.toggleHiddenCurrent()
+			return m, cmd
+		case keyMatches(msg, defaultKeys.HideImage):
+			cmd := m.hideImage()
 			return m, cmd
 		case keyMatches(msg, defaultKeys.FilterWider):
 			if m.showFilters && m.filterWidthPct < 80 {
@@ -424,8 +427,11 @@ func (m *Model) renderStatusBar() string {
 		left = statusBarStyle.Render(" " + m.flashMsg)
 	} else {
 		exclusionInfo := ""
-		if n := len(m.filters.facets.excludedRules()); n > 0 {
+		if n := len(m.filters.facets.excludedValues(facetRuleName)); n > 0 {
 			exclusionInfo = fmt.Sprintf(" | %d rule(s) hidden", n)
+		}
+		if n := len(m.filters.facets.excludedValues(facetImage)); n > 0 {
+			exclusionInfo += fmt.Sprintf(" | %d image(s) hidden", n)
 		}
 		if len(m.excludePatterns) > 0 {
 			exclusionInfo += fmt.Sprintf(" | %d exclusion(s)", len(m.excludePatterns))
@@ -434,7 +440,7 @@ func (m *Model) renderStatusBar() string {
 			len(m.data.findings), len(m.findings.rows), exclusionInfo))
 	}
 
-	right := fmt.Sprintf("%s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s",
+	right := fmt.Sprintf("%s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s",
 		helpKeyStyle.Render("j/k"), helpDescStyle.Render("nav"),
 		helpKeyStyle.Render("f/d"), helpDescStyle.Render("focus"),
 		helpKeyStyle.Render("a/r"), helpDescStyle.Render("accept/reject"),
@@ -444,6 +450,7 @@ func (m *Model) renderStatusBar() string {
 		helpKeyStyle.Render("o"), helpDescStyle.Render("source"),
 		helpKeyStyle.Render("F7"), helpDescStyle.Render("filters"),
 		helpKeyStyle.Render("-"), helpDescStyle.Render("hide rule"),
+		helpKeyStyle.Render("i"), helpDescStyle.Render("hide image"),
 		helpKeyStyle.Render("/"), helpDescStyle.Render("exclude"),
 		helpKeyStyle.Render("[/]"), helpDescStyle.Render("resize"),
 		helpKeyStyle.Render("?"), helpDescStyle.Render("help"),
@@ -701,17 +708,16 @@ func (m *Model) hitTestPane(x, y, contentHeight int) focusedPane {
 
 func (m *Model) applyFilters() {
 	// The Repository and Image facets narrow locations as well as findings. The
-	// findings pane takes the selection before its rows are set; the details
+	// findings pane takes the filter before its rows are set; the details
 	// pane accepts it in either order with setFinding.
-	sel := m.filters.facets.locationSelection()
-	m.findings.setRepoFilter(sel)
-	m.details.setRepoFilter(sel)
+	lf := m.filters.facets.locationFilter()
+	m.findings.setRepoFilter(lf)
+	m.details.setRepoFilter(lf)
 
-	sels := m.filters.facets.selections()
-	excluded := m.filters.facets.excludedRules()
+	shown := m.shownByFacets()
 	var filtered []*findingRow
 	for _, f := range m.data.findings {
-		if !matchesSelections(f, sels) || excluded[f.RuleName] {
+		if !shown(f) {
 			continue
 		}
 		if m.matchesExclusion(f) {
@@ -726,6 +732,16 @@ func (m *Model) applyFilters() {
 		m.details.setFinding(f)
 	} else {
 		m.details.setFinding(nil)
+	}
+}
+
+// shownByFacets returns facetState.matchesFinding with the filter state read
+// once, for testing many findings.
+func (m *Model) shownByFacets() func(*findingRow) bool {
+	fs := m.filters.facets
+	sels, rules, lf := fs.selections(), fs.excludedValues(facetRuleName), fs.locationFilter()
+	return func(f *findingRow) bool {
+		return matchesSelections(f, sels) && !rules[f.RuleName] && !lf.inHiddenImages(f)
 	}
 }
 
@@ -745,29 +761,65 @@ func (m *Model) matchesExclusion(f *findingRow) bool {
 	return false
 }
 
-// toggleHiddenRule hides every finding of the rule under the filters cursor, or
-// of the selected finding when another pane has focus. On a hidden rule in the
-// filters pane it shows the rule again.
-func (m *Model) toggleHiddenRule() tea.Cmd {
-	var rule string
-	if m.focus == paneFilters {
-		rule = m.filters.currentRule()
-	} else if f := m.findings.selectedFinding(); f != nil {
-		rule = f.RuleName
-	}
-	if rule == "" {
-		m.flashMsg = "No rule selected"
-	} else if m.filters.facets.toggleExcluded(rule) {
-		m.findings.skipRule(rule)
-		m.flashMsg = "Hid rule: " + types.SanitizeDisplay(rule)
+// toggleHidden hides v, a rule or image, or shows it again when it is hidden.
+// A nil v only reports that there is no such noun to hide.
+func (m *Model) toggleHidden(v *facetValue, noun string) tea.Cmd {
+	if v == nil {
+		m.flashMsg = "No " + noun + " selected"
 	} else {
-		m.flashMsg = "Showing rule: " + types.SanitizeDisplay(rule)
+		if v.FacetID == facetImage {
+			noun = "image"
+		}
+		v.Excluded = !v.Excluded
+		v.Selected = false // A value cannot be both selected and hidden.
+		if v.Excluded {
+			m.flashMsg = "Hid " + noun + ": " + types.SanitizeDisplay(v.Value)
+		} else {
+			m.flashMsg = "Showing " + noun + ": " + types.SanitizeDisplay(v.Value)
+		}
+		m.findings.skipHidden(m.shownByFacets())
+		m.applyFilters()
 	}
-	m.applyFilters()
 	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return clearFlashMsg{} })
 }
 
-// handleRightClick hides or shows the rule at a filters or findings row.
+// toggleHiddenCurrent hides or shows the rule or image under the filters cursor,
+// or hides the rule of the selected finding when another pane has focus.
+func (m *Model) toggleHiddenCurrent() tea.Cmd {
+	if m.focus == paneFilters {
+		return m.toggleHidden(m.filters.currentHideable(), "rule or image")
+	}
+	var rule *facetValue
+	if f := m.findings.selectedFinding(); f != nil {
+		rule = m.filters.facets.value(facetRuleName, f.RuleName)
+	}
+	return m.toggleHidden(rule, "rule")
+}
+
+// hideImage hides the image of the first location that the details pane shows.
+// In the filters pane it acts on the image under the cursor.
+func (m *Model) hideImage() tea.Cmd {
+	var image *facetValue
+	if m.focus == paneFilters {
+		if v := m.filters.currentHideable(); v != nil && v.FacetID == facetImage {
+			image = v
+		}
+	} else if match := m.details.selectedMatch(); match != nil {
+		for _, o := range match.Occurrences {
+			if !m.details.repoFilter.shows(o) {
+				continue
+			}
+			if name, ok := strings.CutPrefix(imageKey(o), dockerScheme); ok {
+				image = m.filters.facets.value(facetImage, name)
+				break
+			}
+		}
+	}
+	return m.toggleHidden(image, "image")
+}
+
+// handleRightClick hides or shows the rule or image at a filters row, or hides
+// the rule at a findings row.
 func (m *Model) handleRightClick(x, y int) tea.Cmd {
 	switch m.hitTestPane(x, y, m.height-2) {
 	case paneFilters:
@@ -777,7 +829,7 @@ func (m *Model) handleRightClick(x, y int) tea.Cmd {
 		}
 		m.setFocus(paneFilters)
 		m.filters.cursor = idx
-		if m.filters.currentRule() == "" {
+		if m.filters.currentHideable() == nil {
 			return nil
 		}
 	case paneFindings:
@@ -790,7 +842,7 @@ func (m *Model) handleRightClick(x, y int) tea.Cmd {
 	default:
 		return nil
 	}
-	return m.toggleHiddenRule()
+	return m.toggleHiddenCurrent()
 }
 
 func (m *Model) copySecretToClipboard() tea.Cmd {
@@ -1058,12 +1110,14 @@ FOCUS
 
 FILTERS
   x or Space        Toggle filter value
-  Ctrl+r            Reset all filters and show hidden rules
+  Ctrl+r            Reset all filters and show everything hidden
                     (in the filters pane)
-  -                 Hide every finding of a rule: the rule under the cursor in
-                    the filters pane, else the selected finding's rule
-                    (or right-click a rule or finding). Hidden rules are
-                    marked "-" in the filters pane; repeat there to show one
+  -                 Hide the rule or image under the cursor in the filters pane,
+                    else the selected finding's rule (or right-click it)
+  i                 Hide the image of the first location shown in details
+                    Hidden rules and images are marked "-" in the filters pane;
+                    press - there to show one again. A finding that is also
+                    somewhere else stays, without its hidden locations
 
 EXCLUSIONS
   /                 Open exclusion pattern editor

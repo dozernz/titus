@@ -16,8 +16,8 @@ import (
 // detailsPane shows match details for the selected finding.
 type detailsPane struct {
 	finding *findingRow
-	// repoFilter is the Repository and Image facet selection; empty shows every location.
-	repoFilter map[string]bool
+	// repoFilter is the Repository and Image facet filter; empty shows every location.
+	repoFilter locationFilter
 	// visibleMatchIdx holds the indexes into finding.Matches of the matches
 	// navigable under repoFilter. matchCursor indexes this slice.
 	visibleMatchIdx []int
@@ -42,7 +42,7 @@ type detailsPane struct {
 // can never read lines rendered under another copy's filter.
 type locationsCache struct {
 	match    *matchRow
-	filter   map[string]bool // a private clone of the repo filter
+	filter   locationFilter // a private clone of the repo filter
 	width    int
 	expanded bool
 	lines    []string
@@ -81,42 +81,29 @@ func (dp *detailsPane) setFinding(f *findingRow) {
 	dp.recomputeVisibleMatches()
 }
 
-// setRepoFilter sets the Repository facet selection used to narrow locations
+// setRepoFilter sets the Repository and Image facet filter used to narrow locations
 // and match navigation. Like setFinding, it returns the pane to the first
 // visible match at the top, so the two calls give the same result in either
 // order. Callers pass a fresh map and never modify it afterwards.
-func (dp *detailsPane) setRepoFilter(sel map[string]bool) {
-	dp.repoFilter = sel
+func (dp *detailsPane) setRepoFilter(lf locationFilter) {
+	dp.repoFilter = lf
 	dp.matchCursor = 0
 	dp.offset = 0
 	dp.recomputeVisibleMatches()
 }
 
-// recomputeVisibleMatches lists the matches h/l can visit: every match when no
-// repository is selected, otherwise those with at least one visible location.
+// recomputeVisibleMatches lists the matches h/l can visit: those the repo filter
+// does not hide.
 func (dp *detailsPane) recomputeVisibleMatches() {
 	dp.visibleMatchIdx = dp.visibleMatchIdx[:0]
 	if dp.finding == nil {
 		return
 	}
 	for i, m := range dp.finding.Matches {
-		if dp.hasVisibleLocation(m) {
+		if !dp.repoFilter.hidesMatch(m) {
 			dp.visibleMatchIdx = append(dp.visibleMatchIdx, i)
 		}
 	}
-}
-
-// hasVisibleLocation reports whether m is navigable under repoFilter, without
-// copying its occurrences. A match whose locations failed to load or were
-// truncated stays navigable, so its warning is not hidden by a facet (S1).
-func (dp *detailsPane) hasVisibleLocation(m *matchRow) bool {
-	if len(dp.repoFilter) == 0 || matchLocationsUnknown(m) {
-		return true
-	}
-	return slices.ContainsFunc(m.Occurrences, func(o types.Occurrence) bool {
-		k := facetKey(o)
-		return k != "" && dp.repoFilter[k]
-	})
 }
 
 // toggleSection expands or collapses one section.
@@ -418,7 +405,7 @@ func renderFindingHeader(f *findingRow, contentWidth int, expanded map[string]bo
 
 // renderMatchDetails renders the lines of a match, with its locations expanded
 // and its other sections collapsed.
-func renderMatchDetails(m *matchRow, sel map[string]bool, maxWidth int) []string {
+func renderMatchDetails(m *matchRow, sel locationFilter, maxWidth int) []string {
 	body, _ := renderMatchBody(m, sel, maxWidth, true)
 	tail, _ := renderMatchTail(m, maxWidth, nil)
 	return slices.Concat(body, tail)
@@ -427,7 +414,7 @@ func renderMatchDetails(m *matchRow, sel map[string]bool, maxWidth int) []string
 // renderMatchBody renders the parts of a match that grow with the data: its
 // locations and the details of its extended sources. The second result is the
 // index of the expand/collapse line, or -1.
-func renderMatchBody(m *matchRow, sel map[string]bool, maxWidth int, expanded bool) ([]string, int) {
+func renderMatchBody(m *matchRow, sel locationFilter, maxWidth int, expanded bool) ([]string, int) {
 	lines, toggle := renderLocations(m, sel, maxWidth, expanded)
 	return append(lines, renderSourceDetails(m.Provenance, sel)...), toggle
 }
@@ -524,7 +511,7 @@ func renderMatchTail(m *matchRow, maxWidth int, expanded map[string]bool) ([]str
 // With more than one location, a line after the first one expands or collapses
 // the rest; the second result is its index, or -1. It stays in the same place in
 // both states, so a second click undoes the first.
-func renderLocations(m *matchRow, sel map[string]bool, maxWidth int, expanded bool) ([]string, int) {
+func renderLocations(m *matchRow, sel locationFilter, maxWidth int, expanded bool) ([]string, int) {
 	wrapWidth := max(1, maxWidth-6)
 	toggle := -1
 	var lines []string
@@ -600,7 +587,7 @@ var extendedFields = []struct{ label, key string }{
 
 // renderSourceDetails renders the identifying fields of each extended-source
 // provenance whose source is visible under sel. Every value is sanitized.
-func renderSourceDetails(provs []types.Provenance, sel map[string]bool) []string {
+func renderSourceDetails(provs []types.Provenance, sel locationFilter) []string {
 	var lines []string
 	field := func(label, value string) {
 		lines = append(lines, fmt.Sprintf("  %s %s",
@@ -612,7 +599,7 @@ func renderSourceDetails(provs []types.Provenance, sel map[string]bool) []string
 		if !ok {
 			continue
 		}
-		if len(sel) > 0 && !slices.ContainsFunc(types.OccurrencesOf(p), func(o types.Occurrence) bool { return sel[facetKey(o)] }) {
+		if len(sel) > 0 && !slices.ContainsFunc(types.OccurrencesOf(p), sel.shows) {
 			continue
 		}
 		if id := extendedID(p.Payload); id != "" {
