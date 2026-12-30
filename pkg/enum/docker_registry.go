@@ -156,7 +156,7 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 	}(e.LayerState, e.KeepLayerBlob)
 	callback, repeated = e.markScanErrors(callback, repeated)
 	e.skips.mu.Lock()
-	e.skips.images, e.skips.failed = nil, 0
+	e.skips.images, e.skips.failed, e.skips.limited = nil, 0, 0
 	e.skips.mu.Unlock()
 	var cache *dockerRegistryLayerCache
 	e.layerCounts = new(dockerLayerCounts)
@@ -232,6 +232,9 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 		tags, err := listTags(i, repo)
 		if errors.Is(err, errDockerRateLimited) {
 			e.warn("Skipping repository %s: %v", repo.Name(), err)
+			if err := e.skips.rateLimited(err); err != nil {
+				return err
+			}
 			e.progress("Finished reading repository %d/%d %s", i+1, len(repositories), repo.Name())
 			continue
 		}
@@ -254,6 +257,7 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 					src, err = e.pullTag(ctx, ref)
 				}
 				if errors.Is(err, errDockerTagMissing) {
+					e.skips.succeeded()
 					missingTags++
 					e.warn("Skipping unavailable tag %s: %v", ref.Name(), err)
 					e.progress("%d/%d images processed", j+1, len(tags))
@@ -424,7 +428,9 @@ func (e *DockerRegistryEnumerator) inventoryTagsWithMetadata(ctx context.Context
 			entries, err := e.tags(inventoryCtx, repo, preferHubMetadata)
 			if errors.Is(err, errDockerRateLimited) && !preferHubMetadata {
 				e.warn("Skipping repository %s: %v", repo.Name(), err)
-				err = nil
+				err = e.skips.rateLimited(err)
+			} else if err == nil {
+				e.skips.succeeded()
 			}
 			if err != nil {
 				return err

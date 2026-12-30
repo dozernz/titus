@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/praetorian-inc/titus/pkg/types"
 )
@@ -13,6 +14,10 @@ import (
 // dockerNetworkFailureMax is how many images in a row may fail with a network
 // error before a bulk scan stops, because the registry is then unreachable.
 const dockerNetworkFailureMax = 100
+
+// dockerRateLimitSkipMax is how many images or repositories in a row may be
+// skipped because of rate limits before a bulk scan stops.
+const dockerRateLimitSkipMax = 5
 
 // DockerSkippedImage is an image that a bulk scan could not read in full.
 type DockerSkippedImage struct {
@@ -56,13 +61,36 @@ type dockerSkips struct {
 	mu     sync.Mutex
 	images []DockerSkippedImage
 	failed int // images in a row that failed with a network error
+
+	limited   int       // skips in a row because of rate limits
+	limitedAt time.Time // when the last counted one happened
 }
 
 // succeeded records that the registry answered.
 func (s *dockerSkips) succeeded() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.failed = 0
+	s.failed, s.limited = 0, 0
+}
+
+// rateLimited records a skip because of a rate limit and returns an error when
+// the scan must stop. Concurrent requests run out of retries at about the same
+// time, so skips closer together than one round of retries count as one.
+func (s *dockerSkips) rateLimited(err error) error {
+	var round time.Duration
+	for _, delay := range dockerRateLimitDelays {
+		round += delay
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.limited == 0 || time.Since(s.limitedAt) >= round {
+		s.limited++
+		s.limitedAt = time.Now()
+	}
+	if s.limited >= dockerRateLimitSkipMax {
+		return fmt.Errorf("stopping after rate limits caused %d skips in a row: %w", s.limited, err)
+	}
+	return nil
 }
 
 // SkippedImages returns the images that the last scan skipped because of errors
@@ -87,6 +115,9 @@ func (e *DockerRegistryEnumerator) skipImage(ctx context.Context, image string, 
 	failed := e.skips.failed
 	e.skips.mu.Unlock()
 	e.warn("Skipping image %s: %v", image, err)
+	if errors.Is(err, errDockerRateLimited) {
+		return e.skips.rateLimited(err)
+	}
 	if failed >= dockerNetworkFailureMax {
 		return fmt.Errorf("stopping after network errors on %d images in a row: %w", failed, err)
 	}

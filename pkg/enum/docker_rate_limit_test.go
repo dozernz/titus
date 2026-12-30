@@ -79,7 +79,7 @@ func TestDockerRateLimit(t *testing.T) {
 				}, func(types.BlobID, int64, types.Provenance) error { return nil })
 				if tc.quit {
 					require.ErrorIs(t, err, errDockerRateLimitQuit)
-					require.Equal(t, dockerRateLimitMax+1, limited)
+					require.Equal(t, dockerRateLimitMax, limited)
 					return
 				}
 				require.NoError(t, err)
@@ -93,4 +93,100 @@ func TestDockerRateLimit(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestDockerRateLimitWindow(t *testing.T) {
+	old := dockerRateLimitWindow
+	dockerRateLimitWindow = 40 * time.Millisecond
+	t.Cleanup(func() { dockerRateLimitWindow = old })
+
+	// Spread out, any number of rate limits is allowed.
+	slow := &dockerRateLimitTransport{}
+	for range 3 * dockerRateLimitMax {
+		time.Sleep(5 * time.Millisecond)
+		require.NoError(t, slow.limited(0, time.Now()))
+	}
+
+	// Close together, the last allowed one stops the run for every request.
+	dockerRateLimitWindow = time.Minute
+	fast := &dockerRateLimitTransport{}
+	for range dockerRateLimitMax - 1 {
+		require.NoError(t, fast.limited(0, time.Now()))
+	}
+	require.ErrorIs(t, fast.limited(0, time.Now()), errDockerRateLimitQuit)
+	require.ErrorIs(t, fast.wait(t.Context()), errDockerRateLimitQuit)
+}
+
+// A registry that rejects everything ends a bulk scan after a few skips.
+func TestDockerRateLimitStopsWhenBlocked(t *testing.T) {
+	oldDelays, oldWindow := dockerRateLimitDelays, dockerRateLimitWindow
+	dockerRateLimitDelays, dockerRateLimitWindow = []time.Duration{time.Millisecond, 2 * time.Millisecond}, 0
+	t.Cleanup(func() { dockerRateLimitDelays, dockerRateLimitWindow = oldDelays, oldWindow })
+
+	for _, blocked := range []string{"/manifests/", "/tags/list"} {
+		for _, allTags := range []bool{false, true} {
+			if allTags && blocked == "/tags/list" {
+				continue // One repository only.
+			}
+			t.Run(fmt.Sprintf("%s allTags=%t", blocked, allTags), func(t *testing.T) {
+				var repositories, tags []string
+				for i := range 200 {
+					repositories = append(repositories, fmt.Sprintf("%q", fmt.Sprintf("team/app%d", i)))
+					tags = append(tags, fmt.Sprintf("\"t%d\"", i))
+				}
+				if blocked == "/manifests/" {
+					repositories = []string{`"team/app"`}
+				}
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case strings.Contains(r.URL.Path, blocked):
+						w.WriteHeader(http.StatusTooManyRequests)
+					case strings.HasSuffix(r.URL.Path, "/_catalog"):
+						_, _ = fmt.Fprintf(w, `{"repositories":[%s]}`, strings.Join(repositories, ","))
+					case strings.HasSuffix(r.URL.Path, "/tags/list"):
+						_, _ = fmt.Fprintf(w, `{"tags":[%s]}`, strings.Join(tags, ","))
+					default:
+						_, _ = w.Write([]byte("{}"))
+					}
+				}))
+				defer server.Close()
+				target := server.Listener.Addr().String()
+				if allTags {
+					target += "/team/app"
+				}
+				plainHTTP := false
+				registry, err := NewDockerRegistryEnumerator(target, allTags, &plainHTTP, Config{})
+				require.NoError(t, err)
+				registry.ScanAllTags, registry.ImageWorkers = !allTags, 1
+				err = registry.EnumerateWithDuplicates(t.Context(),
+					func([]byte, types.BlobID, types.Provenance) error { return nil },
+					func(types.BlobID, int64, types.Provenance) error { return nil })
+				require.ErrorIs(t, err, errDockerRateLimited)
+				require.ErrorContains(t, err, "5 skips in a row")
+				if blocked == "/manifests/" {
+					require.Len(t, registry.SkippedImages(), dockerRateLimitSkipMax)
+				}
+			})
+		}
+	}
+}
+
+func TestDockerRateLimitSkipsTogetherCountOnce(t *testing.T) {
+	var skips dockerSkips
+	for range 50 { // Concurrent images giving up in the same round.
+		require.NoError(t, skips.rateLimited(errDockerRateLimited))
+	}
+	require.Equal(t, 1, skips.limited)
+	nextRound := func() error {
+		skips.limitedAt = skips.limitedAt.Add(-time.Hour)
+		return skips.rateLimited(errDockerRateLimited)
+	}
+	for range dockerRateLimitSkipMax - 2 {
+		require.NoError(t, nextRound())
+	}
+	skips.succeeded()
+	for range dockerRateLimitSkipMax - 1 {
+		require.NoError(t, nextRound())
+	}
+	require.ErrorIs(t, nextRound(), errDockerRateLimited)
 }

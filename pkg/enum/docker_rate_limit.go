@@ -10,9 +10,12 @@ import (
 	"time"
 )
 
-// dockerRateLimitMax is how many times a registry may rate-limit one run
-// before the run is abandoned.
+// dockerRateLimitMax rate limits in less than dockerRateLimitWindow abandon the
+// run. Rate limits spread over a longer time never do.
 const dockerRateLimitMax = 10
+
+// dockerRateLimitWindow is a variable so tests can shorten it.
+var dockerRateLimitWindow = time.Minute
 
 // dockerRateLimitDelays are the waits before each retry of a request that was
 // answered with HTTP 429. Tests shorten them.
@@ -22,8 +25,8 @@ var (
 	// errDockerRateLimited reports a request still rate-limited after its last
 	// retry. Bulk scans skip the image.
 	errDockerRateLimited = errors.New("registry rate limit (HTTP 429) persisted after retries")
-	// errDockerRateLimitQuit reports too many rate limits in one run.
-	errDockerRateLimitQuit = fmt.Errorf("registry rate-limited this run more than %d times (HTTP 429); stopping", dockerRateLimitMax)
+	// errDockerRateLimitQuit reports too many rate limits in a short time.
+	errDockerRateLimitQuit = fmt.Errorf("registry rate-limited this run %d times in less than a minute (HTTP 429); stopping", dockerRateLimitMax)
 )
 
 // dockerRateLimitTransport retries HTTP 429 responses. A rate limit applies to
@@ -33,8 +36,10 @@ type dockerRateLimitTransport struct {
 	warn func(string, ...any)
 
 	mu     sync.Mutex
-	hits   int
-	last   time.Time // when the last counted 429 arrived
+	hits   int         // counted 429s in this run
+	recent []time.Time // when the last dockerRateLimitMax counted 429s arrived
+	last   time.Time   // when the last counted 429 arrived
+	quit   bool
 	resume time.Time // when requests may be sent again
 }
 
@@ -76,8 +81,15 @@ func (t *dockerRateLimitTransport) limited(attempt int, sent time.Time) error {
 	if counted {
 		t.hits++
 		t.last = time.Now()
+		t.recent = append(t.recent, t.last)
+		if n := len(t.recent) - dockerRateLimitMax; n > 0 {
+			t.recent = t.recent[n:]
+		}
+		if len(t.recent) == dockerRateLimitMax && t.last.Sub(t.recent[0]) < dockerRateLimitWindow {
+			t.quit = true
+		}
 	}
-	if t.hits > dockerRateLimitMax {
+	if t.quit {
 		return errDockerRateLimitQuit
 	}
 	if attempt >= len(dockerRateLimitDelays) {
@@ -88,7 +100,7 @@ func (t *dockerRateLimitTransport) limited(attempt int, sent time.Time) error {
 		t.resume = resume
 	}
 	if counted && t.warn != nil {
-		t.warn("Registry rate limit (HTTP 429) %d/%d: retrying in %s", t.hits, dockerRateLimitMax, delay)
+		t.warn("Registry rate limit (HTTP 429), %d so far: retrying in %s", t.hits, delay)
 	}
 	return nil
 }
@@ -96,7 +108,7 @@ func (t *dockerRateLimitTransport) limited(attempt int, sent time.Time) error {
 func (t *dockerRateLimitTransport) wait(ctx context.Context) error {
 	for {
 		t.mu.Lock()
-		delay, quit := time.Until(t.resume), t.hits > dockerRateLimitMax
+		delay, quit := time.Until(t.resume), t.quit
 		t.mu.Unlock()
 		if quit {
 			return errDockerRateLimitQuit
