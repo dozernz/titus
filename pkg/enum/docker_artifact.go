@@ -2,10 +2,11 @@ package enum
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -59,6 +60,46 @@ func (a *dockerArtifact) isArtifactIndex() bool {
 		}
 	}
 	return false
+}
+
+// checkDiffIDs handles a registry image whose config does not list a diff ID for
+// each layer. Tools such as ORAS push plain files, like VM disk images, with an
+// image config and layer media types. When every layer is a named file, it
+// returns the image as an artifact; otherwise its layers are read as usual but
+// identified by digest.
+func (src *imageSource) checkDiffIDs() (*imageSource, error) {
+	if src.Image == nil || src.Puller == nil || src.Schema1 {
+		return src, nil
+	}
+	config, err := src.Image.RawConfigFile()
+	if err != nil {
+		return nil, fmt.Errorf("reading image config: %w", err)
+	}
+	var parsed struct {
+		RootFS struct {
+			DiffIDs []string `json:"diff_ids"`
+		} `json:"rootfs"`
+	}
+	_ = json.Unmarshal(config, &parsed) // An unreadable config has no diff IDs.
+	raw, err := src.Image.RawManifest()
+	if err != nil {
+		return nil, fmt.Errorf("reading image manifest: %w", err)
+	}
+	artifact := dockerArtifact{Raw: raw}
+	if err := json.Unmarshal(raw, &artifact); err != nil {
+		return nil, fmt.Errorf("decoding image manifest: %w", err)
+	}
+	if len(artifact.Layers) == len(parsed.RootFS.DiffIDs) {
+		return src, nil
+	}
+	resolved := *src
+	unnamed := func(d v1.Descriptor) bool { return d.Annotations["org.opencontainers.image.title"] == "" }
+	if slices.ContainsFunc(artifact.Layers, unnamed) {
+		resolved.NoDiffIDs = true
+	} else {
+		resolved.Image, resolved.Artifact = nil, &artifact
+	}
+	return &resolved, nil
 }
 
 func artifactBlobName(d v1.Descriptor) string {
@@ -198,6 +239,7 @@ func (e *DockerImageEnumerator) readArtifactDescriptor(ctx context.Context, src 
 			defer func() { <-cache.readers }()
 		}
 		if e.config.MaxFileSize > 0 && d.Size > e.config.MaxFileSize {
+			e.config.countOversized()
 			return nil
 		}
 		blob, err := src.Puller.Layer(ctx, src.Reference.Context().Digest(d.Digest.String()))
@@ -211,6 +253,7 @@ func (e *DockerImageEnumerator) readArtifactDescriptor(ctx context.Context, src 
 			return err
 		}
 		if !ok {
+			e.config.countOversized()
 			return nil
 		}
 		visit := func(content []byte, id types.BlobID, prov types.Provenance) error {
@@ -246,7 +289,7 @@ func (e *DockerImageEnumerator) readArtifactDescriptor(ctx context.Context, src 
 			records = kept
 		}
 		entry.records, entry.err = records, err
-		if errors.Is(err, errDockerRateLimited) {
+		if dockerTransient(err) {
 			// Let a later image try again.
 			cache.mu.Lock()
 			delete(cache.artifacts, key)

@@ -864,6 +864,7 @@ func emitText(text, workspaceGID, permalink, resource, gid, field, parentGID str
 func (e *AsanaEnumerator) emitText(text, workspaceGID, permalink, resource, gid, field, parentGID string, cb func([]byte, types.BlobID, types.Provenance) error) error {
 	if e.cfg.MaxFileSize > 0 && int64(len(text)) > e.cfg.MaxFileSize {
 		e.logf("Skipping %s field %q: exceeds max size (%d bytes)", resource, field, e.cfg.MaxFileSize)
+		e.cfg.countOversized()
 		return nil
 	}
 	return emitText(text, workspaceGID, permalink, resource, gid, field, parentGID, cb)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/praetorian-inc/titus/pkg/types"
 )
@@ -69,6 +70,16 @@ type Config struct {
 	// registry image. Otherwise only one platform's layers are scanned, plus the
 	// manifest and config of the others.
 	DockerAllPlatforms bool
+
+	// Oversized, when set, counts the files skipped because of MaxFileSize.
+	Oversized *atomic.Int64
+}
+
+// countOversized records a file skipped because of MaxFileSize.
+func (c *Config) countOversized() {
+	if c.Oversized != nil {
+		c.Oversized.Add(1)
+	}
 }
 
 // withoutURL unwraps a *url.Error, which quotes the whole URL (credentials

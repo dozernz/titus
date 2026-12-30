@@ -93,6 +93,7 @@ func (e *S3Enumerator) processObject(ctx context.Context, obj s3types.Object, ca
 
 	// Skip objects exceeding max file size
 	if e.config.MaxFileSize > 0 && aws.ToInt64(obj.Size) > e.config.MaxFileSize {
+		e.config.countOversized()
 		return nil
 	}
 

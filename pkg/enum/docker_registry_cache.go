@@ -2,7 +2,6 @@ package enum
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -17,6 +16,9 @@ type dockerRegistryLayer struct {
 	ready   chan struct{}
 	records []registryZIPRecord
 	err     error
+	// abandoned is set when the image reading the layer failed elsewhere, so
+	// that an image waiting for the layer reads it instead of failing too.
+	abandoned bool
 }
 
 type dockerRegistryLayerCache struct {
@@ -39,6 +41,10 @@ func newDockerRegistryLayerCache(config Config, repeated func(types.BlobID, int6
 
 func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerImageEnumerator, src *imageSource, callback blobCallback) (err error) {
 	if err := image.scanPlatforms(ctx, src, callback, c, 0); err != nil {
+		return err
+	}
+	src, err = src.checkDiffIDs()
+	if err != nil {
 		return err
 	}
 	if src.Artifact != nil {
@@ -71,11 +77,10 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 				err = fmt.Errorf("layer %s was not processed", digest)
 			}
 			entry.err = err
-			if errors.Is(err, errDockerRateLimited) {
-				// Only this image is skipped. Let a later one try again.
-				c.mu.Lock()
-				delete(c.layers, digest)
-				c.mu.Unlock()
+			if !dockerFatal(err) {
+				// Only this image is skipped. Let another one read the layer.
+				entry.abandoned = true
+				c.forget(digest)
 			}
 			close(entry.ready)
 		}
@@ -88,18 +93,12 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 		if err != nil {
 			return err
 		}
-		c.mu.Lock()
-		cached, exists := c.layers[digest]
-		if !exists {
-			cached = &dockerRegistryLayer{ready: make(chan struct{})}
-			c.layers[digest] = cached
-		}
-		c.mu.Unlock()
-		if exists {
-			shared = append(shared, sharedLayer{layer, cached})
-		} else {
+		cached, claimed := c.claim(digest)
+		if claimed {
 			owned[digest] = cached
 			fresh = append(fresh, layer)
+		} else {
+			shared = append(shared, sharedLayer{layer, cached})
 		}
 	}
 	// Cache waits must not consume per-image reader slots. Process independent
@@ -110,26 +109,35 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 		if err != nil {
 			return err
 		}
-		cached := owned[digest]
-		records, err := c.readLayer(ctx, image, src, layer, digest, callback)
-		if err != nil {
-			// The deferred cleanup settles this entry with the error that failed
-			// the image, not the cancellation it causes in sibling layers.
-			return err
-		}
-		cached.records = records
-		close(cached.ready)
-		return nil
+		return c.readClaimed(ctx, image, src, layer, digest, owned[digest], callback)
 	})
 	if err != nil {
 		return err
 	}
 	base := dockerArchivePath(image.Image, "")
 	for _, item := range shared {
-		select {
-		case <-item.entry.ready:
-		case <-ctx.Done():
-			return ctx.Err()
+		digest, err := item.layer.Digest()
+		if err != nil {
+			return err
+		}
+		claimed := false
+		for !claimed {
+			select {
+			case <-item.entry.ready:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			if !item.entry.abandoned {
+				break
+			}
+			item.entry, claimed = c.claim(digest)
+		}
+		if claimed {
+			owned[digest] = item.entry
+			if err := c.readClaimed(ctx, image, src, item.layer, digest, item.entry, callback); err != nil {
+				return err
+			}
+			continue
 		}
 		if item.entry.err != nil {
 			return item.entry.err
@@ -138,11 +146,8 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 			c.reusedLayers.Add(1)
 			continue
 		}
-		id, err := item.layer.Digest()
-		if err != nil {
-			return err
-		}
-		if !src.Schema1 {
+		id := digest
+		if !src.digestLayers() {
 			id, err = item.layer.DiffID()
 			if err != nil {
 				return err
@@ -160,6 +165,40 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 		c.reusedLayers.Add(1)
 	}
 	return nil
+}
+
+// claim returns the entry of a layer, and whether the caller must read it.
+func (c *dockerRegistryLayerCache) claim(digest v1.Hash) (*dockerRegistryLayer, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry, ok := c.layers[digest]; ok {
+		return entry, false
+	}
+	entry := &dockerRegistryLayer{ready: make(chan struct{})}
+	c.layers[digest] = entry
+	return entry, true
+}
+
+// forget lets a later image read a layer again.
+func (c *dockerRegistryLayerCache) forget(digest v1.Hash) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.layers, digest)
+}
+
+// readClaimed reads a claimed layer and settles its entry. When ctx is done the
+// layer itself is not at fault: scanImage settles the entry as abandoned.
+func (c *dockerRegistryLayerCache) readClaimed(ctx context.Context, image *DockerImageEnumerator, src *imageSource, layer v1.Layer, digest v1.Hash, entry *dockerRegistryLayer, callback blobCallback) error {
+	records, err := c.readLayer(ctx, image, src, layer, digest, callback)
+	if err != nil && ctx.Err() != nil {
+		return err
+	}
+	entry.records, entry.err = records, err
+	if dockerTransient(err) {
+		c.forget(digest)
+	}
+	close(entry.ready)
+	return err
 }
 
 func (c *dockerRegistryLayerCache) readLayer(ctx context.Context, image *DockerImageEnumerator, src *imageSource, layer v1.Layer, digest v1.Hash, callback blobCallback) ([]registryZIPRecord, error) {
@@ -182,7 +221,7 @@ func (c *dockerRegistryLayerCache) readLayerContents(ctx context.Context, image 
 	var records []registryZIPRecord
 	var err error
 	id := digest
-	if !src.Schema1 {
+	if !src.digestLayers() {
 		id, err = layer.DiffID()
 		if err != nil {
 			return nil, err
@@ -190,7 +229,7 @@ func (c *dockerRegistryLayerCache) readLayerContents(ctx context.Context, image 
 	}
 	layerPath := dockerArchivePath(image.Image, id.String())
 	// Each unique layer has a single reader; only that reader writes its records.
-	err = image.readLayerStream(ctx, layer, src.Schema1, func(content []byte, id types.BlobID, prov types.Provenance) error {
+	err = image.readLayerStream(ctx, layer, src.digestLayers(), func(content []byte, id types.BlobID, prov types.Provenance) error {
 		archive := prov.(types.ArchiveProvenance)
 		records = append(records, registryZIPRecord{
 			id: id, size: int64(len(content)), member: archive.MemberPath,

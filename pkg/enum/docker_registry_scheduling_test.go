@@ -81,7 +81,7 @@ func TestDockerLayerSchedulingSettlesAbandonedClaims(t *testing.T) {
 	for _, name := range []string{"first", "second", "third"} {
 		layers = append(layers, static.NewLayer(buildTar(t, map[string][]byte{name + ".txt": []byte(name)}), registrytypes.OCIUncompressedLayer))
 	}
-	failure := errors.New("scan callback failed")
+	failure := asDockerScanError(errors.New("scan callback failed"))
 	err := cache.scanImage(t.Context(), NewDockerImageEnumerator("scheduling-fixture", config), schedulingImage(t, layers...), func(_ []byte, _ types.BlobID, prov types.Provenance) error {
 		if _, ok := prov.(types.ArchiveProvenance); ok {
 			return failure

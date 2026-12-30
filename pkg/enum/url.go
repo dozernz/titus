@@ -164,6 +164,7 @@ func (e *URLEnumerator) download(ctx context.Context, client *http.Client, raw s
 		return "", fmt.Errorf("downloading %s: %w", raw, err)
 	}
 	if limit > 0 && n > limit {
+		e.Config.countOversized()
 		return "", fmt.Errorf("download %s exceeds --max-file-size (%d bytes)", raw, limit)
 	}
 	if err := f.Close(); err != nil {

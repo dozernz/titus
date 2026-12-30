@@ -524,6 +524,9 @@ func (e *GitEnumerator) streamBlobContents(ctx context.Context, rl *revList, idx
 			if _, err := io.CopyN(io.Discard, reader, size+1); err != nil {
 				return abort(fmt.Errorf("git cat-file: discard %s: %w", objType, err))
 			}
+			if objType == "blob" {
+				e.config.countOversized()
+			}
 			continue
 		}
 

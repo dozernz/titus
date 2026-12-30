@@ -361,6 +361,7 @@ func (e *GDriveEnumerator) processFile(ctx context.Context, f *drive.File, drive
 
 	// Size check (only meaningful for raw files; exported content size is unknown)
 	if e.cfg.MaxFileSize > 0 && f.Size > 0 && f.Size > e.cfg.MaxFileSize {
+		e.cfg.countOversized()
 		return nil
 	}
 

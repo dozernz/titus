@@ -183,6 +183,11 @@ func (m *worktreeMerge) prewalk(ctx context.Context) {
 	defer close(m.done)
 	m.head = headBlobs(ctx, m.absRoot, m.warn)
 	m.prefix = repoPrefix(ctx, m.absRoot)
+	m.fs.inHistory = func(path string) bool {
+		rel, err := filepath.Rel(m.root, path)
+		_, held := m.head[filepath.ToSlash(rel)]
+		return err == nil && held
+	}
 	var mu sync.Mutex
 	m.err = m.fs.Enumerate(ctx, func(_ []byte, id types.BlobID, prov types.Provenance) error {
 		mu.Lock()

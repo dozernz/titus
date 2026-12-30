@@ -186,6 +186,7 @@ func (e *GitEnumerator) enumerateSingleCommit(ctx context.Context, callback func
 			return fmt.Errorf("failed to get contents of %s: %w", b.paths[0], err)
 		}
 		if !ok {
+			e.config.countOversized()
 			continue
 		}
 		content, isText := textContent(content)
@@ -250,6 +251,7 @@ func (e *GitEnumerator) enumerateAllHistory(ctx context.Context, callback func(c
 			return fmt.Errorf("failed to get contents of blob %s: %w", plumbing.Hash(b.hash), err)
 		}
 		if !ok {
+			e.config.countOversized()
 			continue
 		}
 		text, isText, transcoded := decodeText(content)

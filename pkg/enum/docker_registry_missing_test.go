@@ -92,7 +92,7 @@ func TestDockerRegistryMissingTags(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"team/app:z-valid"}, contents)
 	})
-	t.Run("missing config is fatal", func(t *testing.T) {
+	t.Run("missing config skips the image", func(t *testing.T) {
 		missingBlobs.Store(true)
 		defer missingBlobs.Store(false)
 		plainHTTP := false
@@ -100,8 +100,10 @@ func TestDockerRegistryMissingTags(t *testing.T) {
 		require.NoError(t, err)
 		registry.ScanAllTags = true
 		err = registry.Enumerate(t.Context(), func([]byte, types.BlobID, types.Provenance) error { return nil })
-		require.Error(t, err)
-		require.NotErrorIs(t, err, errDockerTagMissing)
+		require.NoError(t, err)
+		skipped := registry.SkippedImages()
+		require.Len(t, skipped, 2)
+		require.NotErrorIs(t, skipped[0].Err, errDockerTagMissing)
 	})
 	// An explicit request for a missing image must still return its error.
 	image := NewDockerImageEnumerator(server.Listener.Addr().String()+"/team/app:a-missing", Config{})

@@ -227,6 +227,7 @@ func matchJob(m matcher.Matcher, job blobJob) ([]*types.Match, error) {
 }
 
 func runScan(cmd *cobra.Command, args []string) error {
+	scanOversized.Store(0)
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -729,6 +730,9 @@ func runScan(cmd *cobra.Command, args []string) error {
 	printScanStats(cmd, scanOutputFormat, scanOutputPath,
 		totalBytes.Load(), blobCount.Load(), matchCount.Load(), skippedCount.Load(), duration)
 
+	if registry, ok := enumerator.(*enum.DockerRegistryEnumerator); ok {
+		defer func() { warnSkippedImages(cmd.ErrOrStderr(), registry.SkippedImages()) }()
+	}
 	return outputScanResults(cmd, s, rules, ruleMap)
 }
 
@@ -911,6 +915,34 @@ func openScanStore(outputPath string, storeBlobs bool) (store.Store, *datastore.
 	return ds.Store, ds, nil
 }
 
+// scanOversized counts the files the current scan skipped as too large.
+var scanOversized atomic.Int64
+
+// oversizedLine reports the files skipped because of --max-file-size.
+func oversizedLine(files, limit int64) string {
+	if files == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Skipped %d file(s) larger than --max-file-size (%d B)\n", files, limit)
+}
+
+// warnSkippedImages lists the images a bulk Docker scan could not read. It runs
+// last, so that findings do not push the list off the screen.
+func warnSkippedImages(w io.Writer, images []enum.DockerSkippedImage) {
+	const shown = 50
+	if len(images) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "\n[warn] %d image(s) could not be read and were skipped. Rerun with --incremental to try them again:\n", len(images))
+	for i, image := range images {
+		if i == shown {
+			_, _ = fmt.Fprintf(w, "  ... and %d more (see the warnings above)\n", len(images)-shown)
+			break
+		}
+		_, _ = fmt.Fprintf(w, "  %s: %s\n", types.SanitizeDisplay(image.Image), types.SanitizeDisplay(image.Err.Error()))
+	}
+}
+
 // scanStatsLine is the scan statistics line. matchCount counts the matches
 // this scan found, all of them new: an incremental scan does not match a
 // stored blob again. skippedCount is those stored blobs, a count of blobs,
@@ -927,7 +959,8 @@ func scanStatsLine(totalBytes, blobCount, matchCount, skippedCount int64, durati
 
 // printScanStats formats and prints scan statistics.
 func printScanStats(cmd *cobra.Command, format, outputPath string, totalBytes, blobCount, matchCount, skippedCount int64, duration time.Duration) {
-	statsLine := scanStatsLine(totalBytes, blobCount, matchCount, skippedCount, duration)
+	statsLine := scanStatsLine(totalBytes, blobCount, matchCount, skippedCount, duration) +
+		oversizedLine(scanOversized.Load(), scanMaxFileSize)
 
 	if format == "json" || format == "sarif" {
 		_, _ = fmt.Fprint(cmd.ErrOrStderr(), statsLine)
@@ -1026,6 +1059,7 @@ var scanEnumFlags = enumFlags{
 func enumConfigForTarget(target string) (enum.Config, error) {
 	config, err := scanEnumFlags.config(target, scanSQLiteRowLimit, scanReaders)
 	config.DockerAllPlatforms = scanDockerAllPlatforms
+	config.Oversized = &scanOversized
 	return config, err
 }
 
@@ -1247,6 +1281,7 @@ func runRepoScan(cmd *cobra.Command, rt repoTarget) error {
 	cloneEnum := enum.NewCloneEnumerator(repos, enum.Config{
 		MaxFileSize: scanMaxFileSize,
 		IgnoreFile:  scanIgnoreFile,
+		Oversized:   &scanOversized,
 	})
 	cloneEnum.Git = scanGit
 	cloneEnum.Token = token
@@ -1559,6 +1594,7 @@ func runS3Scan(cmd *cobra.Command, bucket, prefix string) error {
 		MaxFileSize:     scanMaxFileSize,
 		ExtractArchives: string(scanExtractArchivesFlag),
 		ExtractLimits:   limits,
+		Oversized:       &scanOversized,
 	})
 
 	ctx := context.Background()
@@ -1836,6 +1872,7 @@ func runAsanaScan(cmd *cobra.Command, scope enum.AsanaScope, gid string) error {
 			MaxFileSize:     scanMaxFileSize,
 			ExtractArchives: string(scanExtractArchivesFlag),
 			ExtractLimits:   limits,
+			Oversized:       &scanOversized,
 		},
 	}
 	switch scope {
@@ -2136,6 +2173,7 @@ func runGDriveScan(cmd *cobra.Command, scope enum.GDriveScope, driveID string) e
 			MaxFileSize:     scanMaxFileSize,
 			ExtractArchives: string(scanExtractArchivesFlag),
 			ExtractLimits:   limits,
+			Oversized:       &scanOversized,
 		},
 	})
 	if err != nil {

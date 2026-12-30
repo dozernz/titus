@@ -332,6 +332,7 @@ func (a *dockerRegistryZIP) scanArtifactBlob(ctx context.Context, image *DockerI
 		}
 		limit := image.config.MaxFileSize
 		if limit > 0 && entry.UncompressedSize64 > uint64(limit) {
+			image.config.countOversized()
 			return nil
 		}
 		if limit <= 0 {

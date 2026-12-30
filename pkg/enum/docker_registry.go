@@ -57,6 +57,7 @@ type DockerRegistryEnumerator struct {
 	checkTags     bool        // look for unchanged images before fetching them
 	headFailed    atomic.Bool // the registry does not support those checks
 	recent        *dockerRecentImages
+	skips         dockerSkips
 
 	puller       *remote.Puller
 	registry     name.Registry
@@ -150,6 +151,13 @@ func (e *DockerRegistryEnumerator) Enumerate(ctx context.Context, callback blobC
 // repeated records additional image locations without requesting content again.
 // Like registry ZIP scans, reuse retains file IDs and locations, not file bytes.
 func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, callback blobCallback, repeated func(types.BlobID, int64, types.Provenance) error) error {
+	defer func(state *DockerLayerState, keep func(context.Context, types.BlobID) (bool, error)) {
+		e.LayerState, e.KeepLayerBlob = state, keep
+	}(e.LayerState, e.KeepLayerBlob)
+	callback, repeated = e.markScanErrors(callback, repeated)
+	e.skips.mu.Lock()
+	e.skips.images, e.skips.failed = nil, 0
+	e.skips.mu.Unlock()
 	var cache *dockerRegistryLayerCache
 	e.layerCounts = new(dockerLayerCounts)
 	// Remote images hold the context they were opened with, so start afresh.
@@ -216,7 +224,7 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 		reportLayers()
 		return nil
 	}
-	missingTags, rateLimited := 0, 0
+	missingTags := 0
 	if !allTags {
 		e.progress("%d/%d repositories processed", 0, len(repositories))
 	}
@@ -237,6 +245,7 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 				e.progress("Tag %d/%d %s: fetching image metadata", j+1, len(tags), ref.Name())
 				unchanged, err := e.unchanged(ctx, ref)
 				if unchanged {
+					e.skips.succeeded()
 					e.progress("%d/%d images processed", j+1, len(tags))
 					continue
 				}
@@ -253,23 +262,21 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 				if err == nil {
 					err = e.scanImageWithCache(ctx, ref, src, callback, cache)
 				}
-				if errors.Is(err, errDockerRateLimited) {
-					rateLimited++
-					e.warn("Skipping image %s: %v", ref.Name(), err)
+				if err != nil {
+					if err := e.skipImage(ctx, ref.Name(), err); err != nil {
+						return err
+					}
 					e.progress("%d/%d images processed", j+1, len(tags))
 					continue
 				}
-				if err != nil {
-					return err
-				}
+				e.skips.succeeded()
 				e.progress("Finished reading tag %d/%d %s", j+1, len(tags), ref.Name())
 			}
 		} else if len(tags) > 0 {
 			err := e.scanNewestTag(ctx, repo, tags, callback, cache)
-			if errors.Is(err, errDockerRateLimited) {
-				rateLimited++
-				e.warn("Skipping image in %s: %v", repo.Name(), err)
-			} else if err != nil {
+			if err == nil {
+				e.skips.succeeded()
+			} else if err := e.skipImage(ctx, repo.Name(), err); err != nil {
 				return err
 			}
 		}
@@ -278,7 +285,6 @@ func (e *DockerRegistryEnumerator) EnumerateWithDuplicates(ctx context.Context, 
 	if missingTags > 0 {
 		e.warn("Skipped %d unavailable tag manifests", missingTags)
 	}
-	e.warnRateLimited(rateLimited)
 	reportLayers()
 	return nil
 }
@@ -294,7 +300,7 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 	processed := 0
 	missingTags := 0
 	oversized := 0
-	rateLimited := 0
+	failedImages := 0
 	unchangedImages := 0
 	completed := make([]int, len(repositories))
 	for i, repo := range repositories {
@@ -317,18 +323,13 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 					src, err = e.pullTag(scanCtx, ref)
 				}
 				missing := errors.Is(err, errDockerTagMissing)
-				limited := errors.Is(err, errDockerRateLimited)
-				if err != nil && !missing && !limited {
-					return err
-				}
 				tooLarge := false
 				if err == nil && !unchanged && e.MaxImageBytes > 0 {
 					src.AllPlatforms = e.config.DockerAllPlatforms
 					var size int64
 					size, err = dockerCompressedSize(scanCtx, src)
-					limited = errors.Is(err, errDockerRateLimited)
-					if err != nil && !limited {
-						return fmt.Errorf("checking compressed size of %s: %w", ref.Name(), err)
+					if err != nil {
+						err = fmt.Errorf("checking compressed size: %w", err)
 					}
 					tooLarge = err == nil && size > e.MaxImageBytes
 					if tooLarge {
@@ -337,15 +338,16 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 				}
 				if missing {
 					e.warn("Skipping unavailable tag %s: %v", ref.Name(), err)
-				} else if !tooLarge && !limited && !unchanged {
+				} else if err == nil && !tooLarge && !unchanged {
 					err = e.scanImageWithCache(scanCtx, ref, src, callback, cache)
-					limited = errors.Is(err, errDockerRateLimited)
-					if err != nil && !limited {
+				}
+				failed := err != nil && !missing
+				if failed {
+					if err := e.skipImage(scanCtx, ref.Name(), err); err != nil {
 						return err
 					}
-				}
-				if limited {
-					e.warn("Skipping image %s: %v", ref.Name(), err)
+				} else {
+					e.skips.succeeded()
 				}
 				mu.Lock()
 				defer mu.Unlock()
@@ -354,8 +356,8 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 				if missing {
 					missingTags++
 					e.progress("Skipped unavailable tag %d/%d %s", j+1, len(tags[i]), ref.Name())
-				} else if limited {
-					rateLimited++
+				} else if failed {
+					failedImages++
 				} else if unchanged {
 					unchangedImages++
 				} else if tooLarge {
@@ -374,21 +376,14 @@ func (e *DockerRegistryEnumerator) scanAllImages(ctx context.Context, repositori
 	if err := g.Wait(); err != nil {
 		return err
 	}
-	scanned := processed - missingTags - oversized - rateLimited - unchangedImages
+	scanned := processed - missingTags - oversized - failedImages - unchangedImages
 	if missingTags > 0 {
 		e.warn("Scanned %d images; skipped %d unavailable tag manifests", scanned, missingTags)
 	}
-	e.warnRateLimited(rateLimited)
 	if oversized > 0 {
 		e.progress("Scanned %d images; skipped %d oversized images", scanned, oversized)
 	}
 	return ctx.Err()
-}
-
-func (e *DockerRegistryEnumerator) warnRateLimited(images int) {
-	if images > 0 {
-		e.warn("Skipped %d images because of registry rate limits; rerun with --incremental to scan them", images)
-	}
 }
 
 func (e *DockerRegistryEnumerator) warn(format string, args ...any) {
@@ -624,7 +619,7 @@ func (e *DockerRegistryEnumerator) scanImageWithCache(ctx context.Context, ref n
 		err = cache.scanImage(ctx, image, src, callback)
 	}
 	if err != nil {
-		return fmt.Errorf("scanning Docker image %s: %w", ref, err)
+		return err
 	}
 	if !image.incomplete && src.Digest != (v1.Hash{}) {
 		for _, key := range []string{dockerManifestsKey, dockerManifestKey(src.Digest, e.config.DockerAllPlatforms)} {

@@ -46,9 +46,11 @@ type imageSource struct {
 	Image          v1.Image
 	ParallelLayers bool
 	Schema1        bool
-	Artifact       *dockerArtifact
-	Puller         *remote.Puller
-	Reference      name.Reference
+	// NoDiffIDs is set when the config does not list a diff ID for each layer.
+	NoDiffIDs bool
+	Artifact  *dockerArtifact
+	Puller    *remote.Puller
+	Reference name.Reference
 	// Index is set when Image or Artifact was selected from a platform index.
 	Index *dockerIndex
 	// Digest is the manifest or index the reference points to.
@@ -56,6 +58,10 @@ type imageSource struct {
 	// AllPlatforms counts the unselected platforms in dockerCompressedSize.
 	AllPlatforms bool
 }
+
+// digestLayers reports whether layers are identified by their digest because
+// their diff IDs are unknown.
+func (src *imageSource) digestLayers() bool { return src.Schema1 || src.NoDiffIDs }
 
 // DockerImageEnumerator enumerates scan blobs from a Docker / OCI image.
 type DockerImageEnumerator struct {
@@ -135,6 +141,10 @@ func (e *DockerImageEnumerator) enumerateImage(ctx context.Context, src *imageSo
 	if err := e.scanPlatforms(ctx, src, callback, nil, 0); err != nil {
 		return err
 	}
+	src, err := src.checkDiffIDs()
+	if err != nil {
+		return err
+	}
 	if src.Artifact != nil {
 		return e.scanArtifact(ctx, src, callback, nil, 0)
 	}
@@ -146,7 +156,7 @@ func (e *DockerImageEnumerator) enumerateImage(ctx context.Context, src *imageSo
 		return fmt.Errorf("listing image layers: %w", err)
 	}
 	return e.scanLayers(ctx, layers, src.ParallelLayers, func(ctx context.Context, layer v1.Layer) error {
-		return e.scanLayerStream(ctx, layer, src.Schema1, callback, src.Puller != nil)
+		return e.scanLayerStream(ctx, layer, src.digestLayers(), callback, src.Puller != nil)
 	})
 }
 
@@ -279,7 +289,8 @@ func (e *DockerImageEnumerator) scanLayerStream(ctx context.Context, layer v1.La
 func (e *DockerImageEnumerator) readLayerStream(ctx context.Context, layer v1.Layer, compressedDigest bool, callback blobCallback, retry bool) error {
 	layerID := layer.DiffID
 	if compressedDigest {
-		// Registry archives and schema 1 already identify layers by this digest.
+		// Registry archives, schema 1, and images without diff IDs identify
+		// layers by this digest.
 		layerID = layer.Digest
 	}
 	digest, err := layerID()
@@ -492,6 +503,7 @@ func (e *DockerImageEnumerator) processLayer(ctx context.Context, layerName stri
 			return fmt.Errorf("reading docker layer file %s: %w", memberPath, err)
 		}
 		if !ok {
+			e.config.countOversized()
 			continue
 		}
 

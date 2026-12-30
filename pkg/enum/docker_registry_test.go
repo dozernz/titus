@@ -149,7 +149,7 @@ func TestDockerRegistryEnumeration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"team/modern:latest"}, hubLayers)
 
-	t.Run("failed image does not advance overall progress", func(t *testing.T) {
+	t.Run("failed image is skipped", func(t *testing.T) {
 		registry.ImageWorkers = 1
 		route := "/v2/team/modern/manifests/edge"
 		response := routes[route]
@@ -157,10 +157,11 @@ func TestDockerRegistryEnumeration(t *testing.T) {
 		t.Cleanup(func() { routes[route] = response })
 		progress = nil
 		err := registry.Enumerate(t.Context(), func([]byte, types.BlobID, types.Provenance) error { return nil })
-		require.Error(t, err)
-		require.Contains(t, progress, "2/4 images processed")
-		require.NotContains(t, progress, "3/4 images processed")
-		require.NotContains(t, progress, "4/4 images processed")
+		require.NoError(t, err)
+		require.Contains(t, progress, "4/4 images processed")
+		skipped := registry.SkippedImages()
+		require.Len(t, skipped, 1)
+		require.Equal(t, host+"/team/modern:edge", skipped[0].Image)
 	})
 	t.Run("empty registry", func(t *testing.T) {
 		route := "/v2/_catalog"

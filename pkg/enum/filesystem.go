@@ -20,6 +20,9 @@ type FilesystemEnumerator struct {
 	// Set by GitTreeEnumerator to keep metadata and other repositories out
 	// of this filesystem pass. Each discovered repository gets its own pass.
 	gitRoots map[string]bool
+	// inHistory reports whether a git scan covers a path too, so that an
+	// oversized file is counted once.
+	inHistory func(path string) bool
 }
 
 // NewFilesystemEnumerator creates a new filesystem enumerator.
@@ -86,10 +89,6 @@ func (e *FilesystemEnumerator) Enumerate(ctx context.Context, callback func(cont
 			return nil
 		}
 
-		if e.config.MaxFileSize > 0 && info.Size() > e.config.MaxFileSize {
-			return nil
-		}
-
 		if ig != nil {
 			relPath, err := filepath.Rel(e.config.Root, path)
 			if err != nil {
@@ -98,6 +97,13 @@ func (e *FilesystemEnumerator) Enumerate(ctx context.Context, callback func(cont
 			if ig.MatchesPath(relPath) {
 				return nil
 			}
+		}
+
+		if e.config.MaxFileSize > 0 && info.Size() > e.config.MaxFileSize {
+			if e.inHistory == nil || !e.inHistory(path) {
+				e.config.countOversized()
+			}
+			return nil
 		}
 
 		files = append(files, fileEntry{path: path})
