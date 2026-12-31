@@ -4,6 +4,7 @@ import (
 	"crypto/sha1" // #nosec G505 -- SHA1 is required for compatibility with NoseyParker finding IDs; not used as a cryptographic primitive.
 	"encoding/hex"
 	"encoding/json"
+	"time"
 )
 
 // Finding groups matches with same (rule, groups) for deduplication.
@@ -21,6 +22,9 @@ type Finding struct {
 	// Resources lists specific assets accessible via the credential. Nil when
 	// resource enumeration was not performed or the API returned nothing.
 	Resources []ResourceInfo `json:"resources,omitempty"`
+	// AddedAt is when the finding was first stored, to the second. It is zero
+	// for findings stored before this was recorded.
+	AddedAt time.Time `json:"-"`
 }
 
 // ComputeFindingID computes content-based finding ID.

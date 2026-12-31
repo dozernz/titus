@@ -144,6 +144,7 @@ func buildFindingRowWith(f *types.Finding, matches []*types.Match, ruleMap map[s
 		RuleID:    f.RuleID,
 		RuleName:  f.RuleID, // fallback
 		Groups:    f.Groups,
+		AddedAt:   f.AddedAt,
 	}
 
 	// Populate rule metadata
@@ -157,18 +158,11 @@ func buildFindingRowWith(f *types.Finding, matches []*types.Match, ruleMap map[s
 	}
 
 	// Aggregate validation status from matches
-	var totalConf float64
-	var confCount int
 	statusCounts := make(map[string]int)
 	for _, m := range matches {
 		if m.ValidationResult != nil {
 			statusCounts[string(m.ValidationResult.Status)]++
-			totalConf += m.ValidationResult.Confidence
-			confCount++
 		}
-	}
-	if confCount > 0 {
-		row.Confidence = totalConf / float64(confCount)
 	}
 	// Pick dominant validation status
 	if len(statusCounts) == 1 {

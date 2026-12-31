@@ -208,16 +208,16 @@ func (s *SQLiteStore) AddFinding(f *types.Finding) error {
 	}
 
 	_, err = s.e.Exec(
-		`INSERT OR IGNORE INTO findings (structural_id, rule_id, groups_json, score_final, score_base, score_suggested_severity, score_applied_json, owner_json, resources_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT OR IGNORE INTO findings (structural_id, rule_id, groups_json, score_final, score_base, score_suggested_severity, score_applied_json, owner_json, resources_json, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		f.ID, f.RuleID, groupsJSON,
 		scoreFinal, scoreBase, scoreSeverity, scoreApplied,
-		ownerJSON, resourcesJSON,
+		ownerJSON, resourcesJSON, time.Now().Unix(),
 	)
 	return err
 }
 
 func (s *SQLiteStore) GetFindings() ([]*types.Finding, error) {
-	rows, err := s.e.Query("SELECT structural_id, rule_id, groups_json, score_final, score_base, score_suggested_severity, score_applied_json, owner_json, resources_json FROM findings ORDER BY id")
+	rows, err := s.e.Query("SELECT structural_id, rule_id, groups_json, score_final, score_base, score_suggested_severity, score_applied_json, owner_json, resources_json, added_at FROM findings ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -227,8 +227,12 @@ func (s *SQLiteStore) GetFindings() ([]*types.Finding, error) {
 		var f types.Finding
 		var groupsJSON, scoreSeverity, scoreApplied, ownerJSON, resourcesJSON sql.NullString
 		var scoreFinal, scoreBase sql.NullInt64
-		if err := rows.Scan(&f.ID, &f.RuleID, &groupsJSON, &scoreFinal, &scoreBase, &scoreSeverity, &scoreApplied, &ownerJSON, &resourcesJSON); err != nil {
+		var addedAt int64
+		if err := rows.Scan(&f.ID, &f.RuleID, &groupsJSON, &scoreFinal, &scoreBase, &scoreSeverity, &scoreApplied, &ownerJSON, &resourcesJSON, &addedAt); err != nil {
 			return nil, err
+		}
+		if addedAt > 0 {
+			f.AddedAt = time.Unix(addedAt, 0)
 		}
 		if groupsJSON.Valid {
 			f.Groups, _ = deserializeGroups(groupsJSON.String)

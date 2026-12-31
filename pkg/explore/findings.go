@@ -22,13 +22,12 @@ const (
 	sortByRuleName
 	sortByMatches
 	sortByValidation
-	sortByConfidence
 	sortByStatus
 	sortFieldCount // sentinel
 )
 
 var sortFieldNames = [sortFieldCount]string{
-	"Newest", "Rule Name", "Locations", "Validation", "Confidence", "Status",
+	"Newest", "Rule Name", "Locations", "Validation", "Status",
 }
 
 // maxRuleNameWidth caps the Rule Name column.
@@ -63,7 +62,7 @@ type findingsPane struct {
 	colGroups     int
 	colMatches    int
 	colValidation int
-	colConfidence int
+	colAdded      int
 	colStatus     int
 }
 
@@ -233,8 +232,6 @@ func (fp *findingsPane) sort() {
 		}
 	case sortByValidation:
 		compare = func(a, b *findingRow) int { return cmp.Compare(a.ValidationStatus, b.ValidationStatus) }
-	case sortByConfidence:
-		compare = func(a, b *findingRow) int { return cmp.Compare(a.Confidence, b.Confidence) }
 	case sortByStatus:
 		compare = func(a, b *findingRow) int { return cmp.Compare(a.AnnotationStatus, b.AnnotationStatus) }
 	default:
@@ -256,12 +253,16 @@ func (fp findingsPane) View() string {
 	contentWidth := max(0, fp.width-4) // borders; never negative in a tiny terminal
 	fp.colMatches = 8
 	fp.colValidation = 8
-	fp.colConfidence = 8
+	addedLayout := "2006-01-02 15:04"
+	if contentWidth < 90 {
+		addedLayout = "2006-01-02"
+	}
+	fp.colAdded = len(addedLayout)
 	fp.colStatus = 8
 	// Rule Name and Groups share what the fixed columns, the leading space and
 	// the 5 separators leave. Rule Name is as wide as its longest value (at
 	// least its header), and gives way in a narrow pane; Groups gets the rest.
-	flexible := contentWidth - fp.colMatches - fp.colValidation - fp.colConfidence - fp.colStatus - 6
+	flexible := contentWidth - fp.colMatches - fp.colValidation - fp.colAdded - fp.colStatus - 6
 	minGroups := min(30, contentWidth/4)
 	fp.colRuleName = min(max(fp.maxRuleName, len("Rule Name ^")), maxRuleNameWidth, max(10, flexible-minGroups))
 	fp.colGroups = max(minGroups, flexible-fp.colRuleName)
@@ -279,12 +280,16 @@ func (fp findingsPane) View() string {
 		return ""
 	}
 
-	header := fmt.Sprintf(" %s %s %*s %s %*s %s",
+	added := "Added"
+	if fp.sortBy == sortByNewest {
+		added += " v" // findings are numbered in the order they were added
+	}
+	header := fmt.Sprintf(" %s %s %*s %s %s %s",
 		cell("Rule Name"+sortIndicator(sortByRuleName), fp.colRuleName),
 		cell("Groups", fp.colGroups),
 		fp.colMatches, "Locs"+sortIndicator(sortByMatches),
 		cell("Valid"+sortIndicator(sortByValidation), fp.colValidation),
-		fp.colConfidence, "Conf"+sortIndicator(sortByConfidence),
+		cell(added, fp.colAdded),
 		cell("Status"+sortIndicator(sortByStatus), fp.colStatus),
 	)
 	b.WriteString(headerRowStyle.Width(contentWidth).Render(truncateString(header, contentWidth)))
@@ -302,18 +307,18 @@ func (fp findingsPane) View() string {
 
 		groupStr := truncateString(formatGroups(row.Groups), fp.colGroups)
 		valStr := renderValidationStatus(row.ValidationStatus)
-		confStr := ""
-		if row.Confidence > 0 {
-			confStr = fmt.Sprintf("%.2f", row.Confidence)
+		addedStr := "-" // not recorded by older versions
+		if !row.AddedAt.IsZero() {
+			addedStr = row.AddedAt.Local().Format(addedLayout)
 		}
 		statusStr := renderAnnotationStatus(row.AnnotationStatus)
 
-		line := fmt.Sprintf(" %s %s %*s %s %*s %s",
+		line := fmt.Sprintf(" %s %s %*s %s %s %s",
 			cell(types.SanitizeDisplay(row.RuleName), fp.colRuleName),
 			cell(groupStr, fp.colGroups),
 			fp.colMatches, fp.locationCell(row),
 			cell(valStr, fp.colValidation),
-			fp.colConfidence, confStr,
+			cell(addedStr, fp.colAdded),
 			cell(statusStr, fp.colStatus),
 		)
 

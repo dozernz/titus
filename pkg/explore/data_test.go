@@ -67,9 +67,6 @@ func TestBuildFindingRow(t *testing.T) {
 	if row.ValidationStatus != "valid" {
 		t.Errorf("expected validation 'valid', got '%s'", row.ValidationStatus)
 	}
-	if row.Confidence < 0.92 || row.Confidence > 0.93 {
-		t.Errorf("expected mean confidence ~0.925, got %f", row.Confidence)
-	}
 	if len(row.Categories) != 2 {
 		t.Errorf("expected 2 categories, got %d", len(row.Categories))
 	}

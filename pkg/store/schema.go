@@ -170,6 +170,18 @@ func createFindingsTable(db *sql.DB) error {
 		_, _ = db.Exec("ALTER TABLE findings ADD COLUMN " + col)
 	}
 
+	return addFindingsAddedAtColumn(db)
+}
+
+// addFindingsAddedAtColumn adds findings.added_at, the Unix time in seconds at
+// which a finding was first stored. Rows from before the column existed read 0.
+// Only SQLite's "duplicate column name" error is ignored.
+func addFindingsAddedAtColumn(db *sql.DB) error {
+	const alter = "ALTER TABLE findings ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0"
+	_, err := db.Exec(alter)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+		return fmt.Errorf("adding findings.added_at: %w", err)
+	}
 	return nil
 }
 

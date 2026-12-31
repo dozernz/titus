@@ -3,6 +3,7 @@ package explore
 import (
 	"cmp"
 	"slices"
+	"time"
 
 	"github.com/praetorian-inc/titus/pkg/types"
 )
@@ -374,9 +375,9 @@ type findingRow struct {
 	Repositories     []string // distinct non-empty facetKey values (repository, else extended source) across matches, sorted
 	Images           []string // distinct Docker image names without tags across matches, sorted
 	Groups           [][]byte
-	ValidationStatus string  // aggregated: "valid", "invalid", "undetermined", or ""
-	Confidence       float64 // mean confidence across matches
-	AnnotationStatus string  // "accept", "reject", or ""
+	ValidationStatus string    // aggregated: "valid", "invalid", "undetermined", or ""
+	AddedAt          time.Time // when the finding was first stored; zero when not recorded
+	AnnotationStatus string    // "accept", "reject", or ""
 	Comment          string
 	Matches          []*matchRow
 }
