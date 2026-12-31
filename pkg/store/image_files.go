@@ -59,6 +59,8 @@ func newImageIDs() *imageIDs {
 }
 
 // rowID returns the ID of the row that query selects, inserting it if missing.
+// Outside a transaction another worker can insert the same row in between, so
+// insert must ignore a conflict; the row is then read again.
 func rowID[K comparable](e dbLike, cache map[K]int64, key K, query, insert string, args ...any) (int64, error) {
 	if id, ok := cache[key]; ok {
 		return id, nil
@@ -67,8 +69,14 @@ func rowID[K comparable](e dbLike, cache map[K]int64, key K, query, insert strin
 	err := e.QueryRow(query, args...).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		var res sql.Result
+		var added int64
 		if res, err = e.Exec(insert, args...); err == nil {
+			added, err = res.RowsAffected()
+		}
+		if err == nil && added > 0 {
 			id, err = res.LastInsertId()
+		} else if err == nil {
+			err = e.QueryRow(query, args...).Scan(&id)
 		}
 	}
 	if err != nil {
@@ -87,15 +95,15 @@ func (s *SQLiteStore) imageIDs() *imageIDs {
 
 func (s *SQLiteStore) addImageFile(blob, image, layer, archive, member string) error {
 	ids := s.imageIDs()
-	layerID, err := rowID(s.e, ids.layers, layer, "SELECT id FROM image_layers WHERE name = ?", "INSERT INTO image_layers (name) VALUES (?)", layer)
+	layerID, err := rowID(s.e, ids.layers, layer, "SELECT id FROM image_layers WHERE name = ?", "INSERT OR IGNORE INTO image_layers (name) VALUES (?)", layer)
 	if err != nil {
 		return err
 	}
-	blobID, err := rowID(s.e, ids.blobs, blob, "SELECT id FROM image_blobs WHERE blob_id = ?", "INSERT INTO image_blobs (blob_id) VALUES (?)", blob)
+	blobID, err := rowID(s.e, ids.blobs, blob, "SELECT id FROM image_blobs WHERE blob_id = ?", "INSERT OR IGNORE INTO image_blobs (blob_id) VALUES (?)", blob)
 	if err != nil {
 		return err
 	}
-	pathID, err := rowID(s.e, ids.paths, imagePathKey{archive, member}, "SELECT id FROM image_paths WHERE archive = ? AND member = ?", "INSERT INTO image_paths (archive, member) VALUES (?, ?)", archive, member)
+	pathID, err := rowID(s.e, ids.paths, imagePathKey{archive, member}, "SELECT id FROM image_paths WHERE archive = ? AND member = ?", "INSERT OR IGNORE INTO image_paths (archive, member) VALUES (?, ?)", archive, member)
 	if err != nil {
 		return err
 	}
@@ -106,7 +114,7 @@ func (s *SQLiteStore) addImageFile(blob, image, layer, archive, member string) e
 }
 
 func (s *SQLiteStore) linkImage(ids *imageIDs, image string, layerID int64) error {
-	imageID, err := rowID(s.e, ids.images, image, "SELECT id FROM image_names WHERE name = ?", "INSERT INTO image_names (name) VALUES (?)", image)
+	imageID, err := rowID(s.e, ids.images, image, "SELECT id FROM image_names WHERE name = ?", "INSERT OR IGNORE INTO image_names (name) VALUES (?)", image)
 	if err != nil {
 		return err
 	}
