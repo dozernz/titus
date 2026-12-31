@@ -281,9 +281,15 @@ func (e *DockerImageEnumerator) scanLayerStream(ctx context.Context, layer v1.La
 	if err != nil {
 		return err
 	}
-	return e.scanTrackedLayer(ctx, digest.String(), func() error {
+	skipped := true
+	err = e.scanTrackedLayer(ctx, digest.String(), func() error {
+		skipped = false
 		return e.readLayerStream(ctx, layer, compressedDigest, callback, retry)
 	})
+	if err != nil || !skipped {
+		return err
+	}
+	return e.linkLayer(ctx, layer, compressedDigest)
 }
 
 func (e *DockerImageEnumerator) readLayerStream(ctx context.Context, layer v1.Layer, compressedDigest bool, callback blobCallback, retry bool) error {

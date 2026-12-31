@@ -121,7 +121,7 @@ func TestDockerScanAllSharedLayerLocations(t *testing.T) {
 							var blobs, provenance int
 							require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM blobs WHERE id = ?", id).Scan(&blobs))
 							require.Equal(t, 1, blobs, "incremental scans must still remember clean content")
-							require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM provenance WHERE blob_id = ?", id).Scan(&provenance))
+							require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM image_blobs b JOIN image_files f ON f.blob = b.id JOIN image_layer_refs r ON r.layer = f.layer WHERE b.blob_id = ?", id).Scan(&provenance))
 							if allProvenance {
 								require.Equal(t, 4, provenance)
 							} else {
@@ -154,7 +154,7 @@ func TestDockerScanAllCompactDatastoreSize(t *testing.T) {
 		db, err := sql.Open("sqlite", dbPath)
 		require.NoError(t, err)
 		var provenance, blobs int
-		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM provenance").Scan(&provenance))
+		require.NoError(t, db.QueryRow("SELECT (SELECT COUNT(*) FROM provenance) + (SELECT COUNT(*) FROM image_files)").Scan(&provenance))
 		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM blobs").Scan(&blobs))
 		require.NoError(t, db.Close())
 		info, err := os.Stat(dbPath)
@@ -163,8 +163,9 @@ func TestDockerScanAllCompactDatastoreSize(t *testing.T) {
 		provenanceCounts = append(provenanceCounts, provenance)
 		t.Logf("keep clean provenance=%t: %d blobs, %d provenance rows, %d bytes", keepClean, blobs, provenance, info.Size())
 	}
-	require.Equal(t, 32, provenanceCounts[0])
-	require.Greater(t, provenanceCounts[1], 2000)
+	// A file shared by 32 images is stored once.
+	require.Equal(t, 1, provenanceCounts[0])
+	require.Greater(t, provenanceCounts[1], 64)
 	require.Less(t, sizes[0], sizes[1])
 }
 

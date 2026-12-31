@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/praetorian-inc/titus/pkg/types"
@@ -26,6 +27,8 @@ type dbLike interface {
 type SQLiteStore struct {
 	db *sql.DB // root connection (nil for tx-scoped stores)
 	e  dbLike  // active execer: db or tx
+	// ids caches image row IDs for the length of a transaction (nil outside one).
+	ids *imageIDs
 }
 
 func init() {
@@ -272,6 +275,11 @@ func (s *SQLiteStore) FindingExists(structuralID string) (bool, error) {
 }
 
 func (s *SQLiteStore) AddProvenance(blobID types.BlobID, prov types.Provenance) error {
+	if p, ok := prov.(types.ArchiveProvenance); ok {
+		if image, layer, rest, ok := splitImagePath(p.ArchivePath); ok {
+			return s.addImageFile(blobID.Hex(), image, layer, rest, p.MemberPath)
+		}
+	}
 	key, err := provenanceKeyOf(prov)
 	if err != nil {
 		return err
@@ -326,9 +334,11 @@ func (s *SQLiteStore) GetAllProvenance(blobID types.BlobID) ([]types.Provenance,
 	result, err := s.getAllProvenanceFull(blobID)
 	if err != nil {
 		// Fall back to legacy query (old schema without metadata columns)
-		return s.getAllProvenanceLegacy(blobID)
+		if result, err = s.getAllProvenanceLegacy(blobID); err != nil {
+			return nil, err
+		}
 	}
-	return result, nil
+	return s.withImageFiles(blobID.Hex(), result)
 }
 
 // provenanceOrder is the deterministic order of a blob's provenance rows
@@ -554,7 +564,11 @@ func (s *SQLiteStore) ListSources() ([]types.SourceRecord, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading location sources: %w", err)
 	}
-	return mergeSources(append(prov, locs...)), nil
+	images, err := s.imageSources()
+	if err != nil {
+		return nil, fmt.Errorf("reading image sources: %w", err)
+	}
+	return mergeSources(slices.Concat(prov, locs, images)), nil
 }
 
 func (s *SQLiteStore) provenanceSources() ([]types.SourceRecord, error) {
@@ -608,7 +622,7 @@ func (s *SQLiteStore) ExecBatch(fn func(Store) error) error {
 	if err != nil {
 		return fmt.Errorf("beginning transaction: %w", err)
 	}
-	txStore := &SQLiteStore{e: tx} // db is nil; ExecBatch on txStore would panic, which is correct
+	txStore := &SQLiteStore{e: tx, ids: newImageIDs()} // db is nil; ExecBatch on txStore would panic, which is correct
 	if err := fn(txStore); err != nil {
 		_ = tx.Rollback()
 		return err

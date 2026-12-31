@@ -65,6 +65,9 @@ func NewMemory() *MemoryStore {
 	}
 }
 
+// LinkImageLayer does nothing: a memory store holds no earlier scans.
+func (m *MemoryStore) LinkImageLayer(string) error { return nil }
+
 func (m *MemoryStore) AddDockerLayer(digest string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

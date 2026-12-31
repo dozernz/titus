@@ -143,6 +143,11 @@ func (e *DockerRegistryEnumerator) markScanErrors(callback blobCallback, repeate
 				return asDockerScanError(state.Complete(ctx, key))
 			}
 		}
+		if state.Link != nil {
+			marked.Link = func(ctx context.Context, path string) error {
+				return asDockerScanError(state.Link(ctx, path))
+			}
+		}
 		e.LayerState = marked
 	}
 	if keep := e.KeepLayerBlob; keep != nil {

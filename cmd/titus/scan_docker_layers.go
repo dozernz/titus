@@ -63,6 +63,12 @@ func (p *dockerLayerProgress) hooks(incremental bool) *enum.DockerLayerState {
 			}
 			return p.store.DockerLayerScanned(key)
 		}
+		state.Link = func(ctx context.Context, path string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return p.store.LinkImageLayer(path)
+		}
 	}
 	return state
 }

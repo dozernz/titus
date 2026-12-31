@@ -70,6 +70,7 @@ func init() {
 	rootCmd.AddCommand(reportCmd)
 	rootCmd.AddCommand(versionCmd)
 	rootCmd.AddCommand(exploreCmd)
+	rootCmd.AddCommand(compactCmd)
 }
 
 // Execute runs the root command. Cobra's own error print is silenced and

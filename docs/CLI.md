@@ -3,7 +3,7 @@
 # titus CLI reference
 
 Every command, alias and flag below is derived from the cobra command tree, not from prose.
-Schema version 1, surface hash `sha256:32b210f6bee8603245b8587e344c1f95a1c3f9e50b4eeedeb8073244c216b189`.
+Schema version 1, surface hash `sha256:f571de4ce8e7f2ffb5d1193fee9bc167d8c6151444c370d7a0b0a1b63661c0a1`.
 
 Regenerate with `make cli-docs` after adding, removing or renaming a command or a flag.
 
@@ -13,6 +13,7 @@ Regenerate with `make cli-docs` after adding, removing or renaming a command or 
 | --- | --- | --- |
 | [`titus`](#titus) | *(none)* | Titus - Go port of NoseyParker secrets scanner |
 | [`titus analyze`](#titus-analyze) | *(none)* | Analyze a credential on demand — detect type, validate, score, and enumerate resources |
+| [`titus compact`](#titus-compact) | *(none)* | Shrink a datastore written by an older version |
 | [`titus confluence`](#titus-confluence) | *(none)* | (deprecated: use 'titus enum confluence' instead) |
 | [`titus enum`](#titus-enum) | *(none)* | Enumerate remote services for secrets |
 | [`titus enum confluence`](#titus-enum-confluence) | *(none)* | Scan a Confluence instance for secrets |
@@ -85,6 +86,27 @@ Analyze a credential on demand — detect type, validate, score, and enumerate r
 | `--token` |  | string |  | Credential value to analyze |
 | `--type` |  | string |  | Credential type hint (e.g., aws, github, gitlab) — auto-detected if omitted |
 | `--validate-workers` |  | int | `4` | Number of concurrent validation workers |
+
+### Inherited flags
+
+| Flag | Short | Type | Default | Description |
+| --- | --- | --- | --- | --- |
+| `--online` |  | bool | `false` | Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default |
+| `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
+| `--verbose` | `-v` | bool | `false` | Verbose output |
+
+## `titus compact`
+
+Shrink a datastore written by an older version
+
+- Usage: `titus compact [datastore]`
+- Aliases: *(none)*
+
+### Flags
+
+| Flag | Short | Type | Default | Description |
+| --- | --- | --- | --- | --- |
+| `--datastore` |  | string | `titus.ds` | Path to datastore directory or file |
 
 ### Inherited flags
 

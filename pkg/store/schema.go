@@ -42,6 +42,10 @@ func CreateSchema(db *sql.DB) error {
 		return fmt.Errorf("creating blob_locations table: %w", err)
 	}
 
+	if _, err := db.Exec(imageFilesSchema); err != nil {
+		return fmt.Errorf("creating image tables: %w", err)
+	}
+
 	if err := createAnnotationsTable(db); err != nil {
 		return fmt.Errorf("creating annotations table: %w", err)
 	}
@@ -308,3 +312,29 @@ func createAnnotationsTable(db *sql.DB) error {
 	`)
 	return err
 }
+
+// Files in container image layers are stored apart from provenance. A layer's
+// digest fixes its content, so every image with the layer has the same files in
+// it. image_files records each file of a layer once, image_layer_refs each
+// layer of an image once, and a file's locations are the two joined. Storing
+// one row per image and file instead repeats long texts millions of times when
+// scanning a registry.
+const imageFilesSchema = `
+	CREATE TABLE IF NOT EXISTS image_names (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+	CREATE TABLE IF NOT EXISTS image_layers (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+	CREATE TABLE IF NOT EXISTS image_blobs (id INTEGER PRIMARY KEY, blob_id TEXT NOT NULL UNIQUE REFERENCES blobs(id));
+	CREATE TABLE IF NOT EXISTS image_paths (
+		id INTEGER PRIMARY KEY,
+		archive TEXT NOT NULL, -- the rest of the archive path after the layer
+		member TEXT NOT NULL,
+		UNIQUE(archive, member)
+	);
+	CREATE TABLE IF NOT EXISTS image_layer_refs (
+		layer INTEGER NOT NULL, image INTEGER NOT NULL,
+		PRIMARY KEY(layer, image)
+	) WITHOUT ROWID;
+	CREATE TABLE IF NOT EXISTS image_files (
+		blob INTEGER NOT NULL, layer INTEGER NOT NULL, path INTEGER NOT NULL,
+		PRIMARY KEY(blob, layer, path)
+	) WITHOUT ROWID;
+`

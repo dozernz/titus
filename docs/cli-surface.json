@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:32b210f6bee8603245b8587e344c1f95a1c3f9e50b4eeedeb8073244c216b189",
+  "surfaceHash": "sha256:f571de4ce8e7f2ffb5d1193fee9bc167d8c6151444c370d7a0b0a1b63661c0a1",
   "commands": [
     {
       "path": "titus",
@@ -89,6 +89,43 @@
           "type": "int",
           "default": "4",
           "usage": "Number of concurrent validation workers"
+        },
+        {
+          "name": "verbose",
+          "shorthand": "v",
+          "type": "bool",
+          "default": "false",
+          "usage": "Verbose output",
+          "inherited": true
+        }
+      ]
+    },
+    {
+      "path": "titus compact",
+      "use": "compact [datastore]",
+      "short": "Shrink a datastore written by an older version",
+      "runnable": true,
+      "flags": [
+        {
+          "name": "datastore",
+          "type": "string",
+          "default": "titus.ds",
+          "usage": "Path to datastore directory or file"
+        },
+        {
+          "name": "online",
+          "type": "bool",
+          "default": "false",
+          "usage": "Allow network access (validation, dynamic scoring, remote targets, enum); also TITUS_ONLINE=1. Offline by default",
+          "inherited": true
+        },
+        {
+          "name": "quiet",
+          "shorthand": "q",
+          "type": "bool",
+          "default": "false",
+          "usage": "Quiet mode (errors only)",
+          "inherited": true
         },
         {
           "name": "verbose",

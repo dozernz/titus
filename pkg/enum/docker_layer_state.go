@@ -37,6 +37,9 @@ type DockerLayerState struct {
 	Scanned  func(context.Context, string) (bool, error)
 	Skip     func(context.Context, string) (bool, error)
 	Complete func(context.Context, string) error
+	// Link records that an image has a layer that was skipped, given the
+	// layer's archive path in the image, so that its files list the image too.
+	Link func(ctx context.Context, archivePath string) error
 }
 
 // dockerManifestsKey records that the datastore holds manifest keys. Without
@@ -73,6 +76,22 @@ func (s *DockerLayerState) complete(ctx context.Context, key string) error {
 		return nil
 	}
 	return s.Complete(ctx, key)
+}
+
+// linkLayer reports a skipped layer of the image to LayerState.
+func (e *DockerImageEnumerator) linkLayer(ctx context.Context, layer v1.Layer, compressedDigest bool) error {
+	if e.LayerState == nil || e.LayerState.Link == nil {
+		return nil
+	}
+	layerID := layer.DiffID
+	if compressedDigest {
+		layerID = layer.Digest
+	}
+	id, err := layerID()
+	if err != nil {
+		return fmt.Errorf("reading layer ID: %w", err)
+	}
+	return e.LayerState.Link(ctx, dockerArchivePath(e.Image, id.String()))
 }
 
 func (e *DockerImageEnumerator) scanTrackedLayer(ctx context.Context, digest string, scan func() error) error {

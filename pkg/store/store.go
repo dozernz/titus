@@ -66,6 +66,11 @@ type Store interface {
 	DockerLayerScanned(digest string) (bool, error)
 	MarkDockerLayerScanned(digest string) error
 
+	// LinkImageLayer records that an image has a layer whose files an earlier
+	// scan stored, given the archive path of the layer in that image. The files'
+	// locations then include the image. A layer without stored files is ignored.
+	LinkImageLayer(archivePath string) error
+
 	// GetProvenance retrieves provenance for a blob.
 	GetProvenance(blobID types.BlobID) (types.Provenance, error)
 

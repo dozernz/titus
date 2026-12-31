@@ -19,6 +19,8 @@ type dockerRegistryLayer struct {
 	// abandoned is set when the image reading the layer failed elsewhere, so
 	// that an image waiting for the layer reads it instead of failing too.
 	abandoned bool
+	// skipped is set when an earlier scan completed the layer.
+	skipped bool
 }
 
 type dockerRegistryLayerCache struct {
@@ -142,6 +144,11 @@ func (c *dockerRegistryLayerCache) scanImage(ctx context.Context, image *DockerI
 		if item.entry.err != nil {
 			return item.entry.err
 		}
+		if item.entry.skipped {
+			if err := image.linkLayer(ctx, item.layer, src.digestLayers()); err != nil {
+				return err
+			}
+		}
 		if len(item.entry.records) == 0 {
 			c.reusedLayers.Add(1)
 			continue
@@ -189,11 +196,11 @@ func (c *dockerRegistryLayerCache) forget(digest v1.Hash) {
 // readClaimed reads a claimed layer and settles its entry. When ctx is done the
 // layer itself is not at fault: scanImage settles the entry as abandoned.
 func (c *dockerRegistryLayerCache) readClaimed(ctx context.Context, image *DockerImageEnumerator, src *imageSource, layer v1.Layer, digest v1.Hash, entry *dockerRegistryLayer, callback blobCallback) error {
-	records, err := c.readLayer(ctx, image, src, layer, digest, callback)
+	records, skipped, err := c.readLayer(ctx, image, src, layer, digest, callback)
 	if err != nil && ctx.Err() != nil {
 		return err
 	}
-	entry.records, entry.err = records, err
+	entry.records, entry.skipped, entry.err = records, skipped, err
 	if dockerTransient(err) {
 		c.forget(digest)
 	}
@@ -201,14 +208,18 @@ func (c *dockerRegistryLayerCache) readClaimed(ctx context.Context, image *Docke
 	return err
 }
 
-func (c *dockerRegistryLayerCache) readLayer(ctx context.Context, image *DockerImageEnumerator, src *imageSource, layer v1.Layer, digest v1.Hash, callback blobCallback) ([]registryZIPRecord, error) {
-	var records []registryZIPRecord
-	err := image.scanTrackedLayer(ctx, digest.String(), func() error {
+func (c *dockerRegistryLayerCache) readLayer(ctx context.Context, image *DockerImageEnumerator, src *imageSource, layer v1.Layer, digest v1.Hash, callback blobCallback) (records []registryZIPRecord, skipped bool, err error) {
+	skipped = true
+	err = image.scanTrackedLayer(ctx, digest.String(), func() error {
 		var err error
+		skipped = false
 		records, err = c.readLayerContents(ctx, image, src, layer, digest, callback)
 		return err
 	})
-	return records, err
+	if err == nil && skipped {
+		err = image.linkLayer(ctx, layer, src.digestLayers())
+	}
+	return records, skipped, err
 }
 
 func (c *dockerRegistryLayerCache) readLayerContents(ctx context.Context, image *DockerImageEnumerator, src *imageSource, layer v1.Layer, digest v1.Hash, callback blobCallback) ([]registryZIPRecord, error) {
