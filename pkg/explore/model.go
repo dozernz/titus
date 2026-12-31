@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -72,6 +71,8 @@ type Model struct {
 	excludeInput      string
 	excludeCursor     int
 	excludeInListMode bool
+	excludeErr        string                   // why the last pattern was refused
+	excludeRegexes    map[string]*excludeRegex // compiled "re:" patterns
 
 	// Filter pane width (percentage of terminal width)
 	filterWidthPct int
@@ -108,6 +109,12 @@ func newModel(datastorePath string, opts Options) (Model, error) {
 		focus:          paneFindings,
 		showFilters:    true,
 		filterWidthPct: 30,
+	}
+	for _, expr := range opts.ExcludeRegexes {
+		m.excludePatterns = append(m.excludePatterns, excludeRegexPrefix+expr)
+	}
+	if len(m.excludePatterns) > 0 {
+		m.applyFilters()
 	}
 
 	// Set initial focus
@@ -191,6 +198,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case keyMatches(msg, defaultKeys.Exclude):
 			m.activeOverlay = overlayExclude
 			m.excludeInput = ""
+			m.excludeErr = ""
 			m.excludeInListMode = false
 			m.excludeCursor = 0
 			return m, nil
@@ -336,11 +344,14 @@ func (m *Model) updateOverlay(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case overlayExclude:
+		m.excludeErr = ""
 		if !m.excludeInListMode {
 			switch msg.String() {
 			case "enter":
 				pattern := strings.TrimSpace(m.excludeInput)
-				if pattern != "" {
+				if err := checkExcludePattern(pattern); err != nil {
+					m.excludeErr = err.Error()
+				} else if pattern != "" {
 					m.excludePatterns = append(m.excludePatterns, pattern)
 					m.excludeInput = ""
 				}
@@ -357,8 +368,9 @@ func (m *Model) updateOverlay(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.excludeInput = m.excludeInput[:len(m.excludeInput)-1]
 				}
 			default:
-				if len(msg.String()) == 1 || msg.String() == " " {
-					m.excludeInput += msg.String()
+				// One message holds several runes when text is pasted.
+				if (msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace) && !msg.Alt {
+					m.excludeInput += string(msg.Runes)
 				}
 			}
 		} else {
@@ -538,12 +550,16 @@ func (m *Model) renderSourceContent(width, height int) string {
 
 func (m *Model) renderExcludeContent() string {
 	var sb strings.Builder
-	sb.WriteString("\n  Enter pattern (case-sensitive substring match on repo paths and image names):\n")
+	sb.WriteString("\n  Enter part of a repo path or image name (case-sensitive),\n  or re:REGEX to match the found text, e.g. re:sha512-\n")
 
 	if !m.excludeInListMode {
 		fmt.Fprintf(&sb, "  > %s_\n", types.SanitizeDisplay(m.excludeInput))
 	} else {
 		fmt.Fprintf(&sb, "    %s\n", types.SanitizeDisplay(m.excludeInput))
+	}
+
+	if m.excludeErr != "" {
+		fmt.Fprintf(&sb, "  %s\n", rejectStyle.Render(types.SanitizeDisplay(m.excludeErr)))
 	}
 
 	if len(m.excludePatterns) > 0 {
@@ -715,18 +731,18 @@ func (m *Model) applyFilters() {
 	m.details.setRepoFilter(lf)
 
 	shown := m.shownByFacets()
-	var filtered []*findingRow
+	var filtered, counted []*findingRow
 	for _, f := range m.data.findings {
-		if !shown(f) {
-			continue
-		}
 		if m.matchesExclusion(f) {
 			continue
 		}
-		filtered = append(filtered, f)
+		counted = append(counted, f)
+		if shown(f) {
+			filtered = append(filtered, f)
+		}
 	}
 	m.findings.setFilteredRows(filtered)
-	m.filters.facets.updateCounts(m.data.findings)
+	m.filters.facets.updateCounts(counted)
 
 	if f := m.findings.selectedFinding(); f != nil {
 		m.details.setFinding(f)
@@ -743,22 +759,6 @@ func (m *Model) shownByFacets() func(*findingRow) bool {
 	return func(f *findingRow) bool {
 		return matchesSelections(f, sels) && !rules[f.RuleName] && !lf.inHiddenImages(f)
 	}
-}
-
-// matchesExclusion returns true if a finding should be excluded based on
-// active exclusion patterns. Case-sensitive substring match on repo paths
-// and image names.
-func (m *Model) matchesExclusion(f *findingRow) bool {
-	if len(m.excludePatterns) == 0 {
-		return false
-	}
-	for _, pattern := range m.excludePatterns {
-		contains := func(name string) bool { return strings.Contains(name, pattern) }
-		if slices.ContainsFunc(f.Repositories, contains) || slices.ContainsFunc(f.Images, contains) {
-			return true
-		}
-	}
-	return false
 }
 
 // toggleHidden hides v, a rule or image, or shows it again when it is hidden.
@@ -1123,6 +1123,9 @@ EXCLUSIONS
   /                 Open exclusion pattern editor
                     Patterns are case-sensitive substring matches
                     Applied to repository paths and image names
+                    re:REGEX hides findings by their matched text and the
+                    unbroken text right before it, e.g. re:(?i)sha(256|512)[-=:]
+                    A finding stays if any of its matches does not fit
 
 LAYOUT
   [/]               Resize filter pane (narrower/wider)

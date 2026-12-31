@@ -15,6 +15,10 @@ type Options struct {
 	// provenance). Dated locations before Since are hidden from the findings
 	// that remain.
 	Since time.Time
+
+	// ExcludeRegexes hides findings whose matched text fits one of these
+	// regular expressions. They start as "re:" patterns in the exclusion editor.
+	ExcludeRegexes []string
 }
 
 // NewWithOptions is New with Options applied.

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:f571de4ce8e7f2ffb5d1193fee9bc167d8c6151444c370d7a0b0a1b63661c0a1",
+  "surfaceHash": "sha256:0e86bb31b013a20b27a500fd3dc92b245c65a6fce76281bdb5ecc337faf50f4b",
   "commands": [
     {
       "path": "titus",
@@ -2068,6 +2068,12 @@
           "type": "string",
           "default": "titus.ds",
           "usage": "Path to datastore directory or file"
+        },
+        {
+          "name": "exclude-regex",
+          "type": "stringArray",
+          "default": "[]",
+          "usage": "Hide findings whose matched text, or the unbroken text right before it, fits this regex, e.g. \"(?i)sha(256|512)[-=:]\" (repeatable)"
         },
         {
           "name": "online",

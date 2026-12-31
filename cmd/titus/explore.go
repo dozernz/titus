@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -10,8 +11,9 @@ import (
 )
 
 var (
-	exploreDatastore string
-	exploreSince     string
+	exploreDatastore    string
+	exploreSince        string
+	exploreExcludeRegex []string
 )
 
 var exploreCmd = &cobra.Command{
@@ -26,6 +28,7 @@ Features:
   - Three-pane layout: filters, findings table, match details
   - Faceted search by rule name, category, validation status, repository, and Docker image
   - Hide noisy rules (-) and container images (i), or right-click them in the filters
+  - Hide false positives by regex (/ then re:REGEX, or --exclude-regex)
   - Accept/reject annotations with comments
   - Vi-style navigation (hjkl, Ctrl-f/b, g/G)
   - Source viewer for matched content
@@ -37,6 +40,7 @@ Features:
 func init() {
 	exploreCmd.Flags().StringVar(&exploreDatastore, "datastore", "titus.ds", "Path to datastore directory or file")
 	exploreCmd.Flags().StringVar(&exploreSince, "since", "", "Only show results from git commits on or after this date: YYYY, YYYY-MM or YYYY-MM-DD (UTC). Results without a commit date are kept")
+	exploreCmd.Flags().StringArrayVar(&exploreExcludeRegex, "exclude-regex", nil, "Hide findings whose matched text, or the unbroken text right before it, fits this regex, e.g. \"(?i)sha(256|512)[-=:]\" (repeatable)")
 }
 
 func runExplore(cmd *cobra.Command, args []string) error {
@@ -51,7 +55,12 @@ func runExplore(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	model, err := explore.NewWithOptions(exploreDatastore, explore.Options{Since: since})
+	for _, expr := range exploreExcludeRegex {
+		if _, err := regexp.Compile(expr); err != nil {
+			return fmt.Errorf("invalid --exclude-regex: %w", err)
+		}
+	}
+	model, err := explore.NewWithOptions(exploreDatastore, explore.Options{Since: since, ExcludeRegexes: exploreExcludeRegex})
 	if err != nil {
 		return fmt.Errorf("loading datastore: %w", err)
 	}
