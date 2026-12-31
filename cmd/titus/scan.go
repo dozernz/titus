@@ -2428,7 +2428,7 @@ func storeLocations(tx store.Store, blobID types.BlobID, prov types.Provenance, 
 	if !locate {
 		return nil
 	}
-	if err := tx.AddOccurrences(blobID, types.OccurrencesOf(prov)); err != nil {
+	if err := tx.AddOccurrences(blobID, store.LocationRows(prov)); err != nil {
 		return fmt.Errorf("storing locations: %w", err)
 	}
 	return nil

@@ -144,7 +144,7 @@ func (r *Recorder) writeItem(ctx context.Context, tx store.Store, item recordIte
 		}
 		// Locations are stored for blobs with matches only, as in scan.
 		if len(item.matches) > 0 {
-			if err := tx.AddOccurrences(item.blobID, types.OccurrencesOf(prov)); err != nil {
+			if err := tx.AddOccurrences(item.blobID, store.LocationRows(prov)); err != nil {
 				return fmt.Errorf("storing locations: %w", err)
 			}
 		}

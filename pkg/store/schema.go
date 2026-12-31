@@ -214,11 +214,16 @@ func createProvenanceTable(db *sql.DB) error {
 		return err
 	}
 
-	// Create index for efficient provenance lookup by blob_id
-	_, err = db.Exec(`
-		CREATE INDEX IF NOT EXISTS idx_provenance_blob_id ON provenance(blob_id)
-	`)
-	return err
+	dropRedundantIndex(db, "idx_provenance_blob_id")
+	return nil
+}
+
+// dropRedundantIndex removes a blob_id index that older versions created. The
+// index of the table's UNIQUE key starts with blob_id and serves the same
+// lookups. Failure, for example while a scan holds the write lock, is harmless:
+// the next open tries again.
+func dropRedundantIndex(db *sql.DB, name string) {
+	_, _ = db.Exec("DROP INDEX IF EXISTS " + name)
 }
 
 // addLocationsTruncatedColumn adds provenance.locations_truncated to a
@@ -285,8 +290,8 @@ func createBlobLocationsTable(db *sql.DB) error {
 	if err := addBlobLocationsHostColumn(db); err != nil {
 		return err
 	}
-	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_blob_locations_blob_id ON blob_locations(blob_id)`)
-	return err
+	dropRedundantIndex(db, "idx_blob_locations_blob_id")
+	return nil
 }
 
 func createAnnotationsTable(db *sql.DB) error {

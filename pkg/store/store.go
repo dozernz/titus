@@ -126,6 +126,17 @@ func provenanceKeyOf(prov types.Provenance) (provenanceRowKey, error) {
 	}
 }
 
+// LocationRows returns the occurrences of prov to pass to AddOccurrences next to
+// AddProvenance. An archive member (including a file in a container image) has
+// none: its provenance row already holds its one location, and GetOccurrences
+// and ListSources read it from there.
+func LocationRows(prov types.Provenance) []types.Occurrence {
+	if _, ok := prov.(types.ArchiveProvenance); ok {
+		return nil
+	}
+	return types.OccurrencesOf(prov)
+}
+
 // provenanceSource maps a stored provenance key to its source record through
 // types.OccurrencesOf, so a listed Kind, Repository and Path are the values a
 // report selects on. host is the stored host column; hostRecorded is false only

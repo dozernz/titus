@@ -636,9 +636,69 @@ func TestSQLite_BlobLocationsSchema(t *testing.T) {
 		assert.True(t, nn, "column %s must be NOT NULL", name)
 	}
 
-	var idx int
-	require.NoError(t, s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_blob_locations_blob_id'`).Scan(&idx))
-	assert.Equal(t, 1, idx)
+	// Lookups by blob use the index of the UNIQUE key.
+	for _, table := range []string{"blob_locations", "provenance"} {
+		var id, parent, unused int
+		var plan string
+		require.NoError(t, s.db.QueryRow("EXPLAIN QUERY PLAN SELECT * FROM "+table+" WHERE blob_id = 'x'").Scan(&id, &parent, &unused, &plan))
+		assert.Contains(t, plan, "sqlite_autoindex_"+table+"_1 (blob_id=?)")
+	}
+}
+
+// An older datastore loses its redundant indexes on open and keeps its rows.
+func TestSQLite_DropsRedundantIndexes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ds.db")
+	s, err := NewSQLite(path)
+	require.NoError(t, err)
+	blob := types.ComputeBlobID([]byte("secret"))
+	require.NoError(t, s.AddBlob(blob, 6))
+	require.NoError(t, s.AddProvenance(blob, types.GitProvenance{RepoPath: "r", BlobPath: "a.yml"}))
+	for _, table := range []string{"blob_locations", "provenance"} {
+		_, err = s.db.Exec("CREATE INDEX idx_" + table + "_blob_id ON " + table + "(blob_id)")
+		require.NoError(t, err)
+	}
+	require.NoError(t, s.Close())
+
+	s, err = NewSQLite(path)
+	require.NoError(t, err)
+	defer func() { _ = s.Close() }()
+	var n int
+	require.NoError(t, s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('idx_blob_locations_blob_id', 'idx_provenance_blob_id')`).Scan(&n))
+	assert.Zero(t, n)
+	provs, err := s.GetAllProvenance(blob)
+	require.NoError(t, err)
+	assert.Len(t, provs, 1)
+}
+
+// Archive members need no location rows: readers get the same result without.
+func TestLocationRows_ArchiveReadsTheSame(t *testing.T) {
+	provs := []types.Provenance{
+		types.ArchiveProvenance{ArchivePath: "docker://r/app:1/sha256:aa", MemberPath: "etc/k.pem"},
+		types.ArchiveProvenance{ArchivePath: "docker://r/app:2/sha256:aa", MemberPath: "etc/k.pem"},
+		types.FileProvenance{FilePath: "k.pem"},
+		types.GitProvenance{RepoPath: "github.com/acme/api", BlobPath: "k.pem", Locations: []types.GitLocation{{Path: "k.pem"}, {Path: "old/k.pem"}}},
+	}
+	blob := types.ComputeBlobID([]byte("secret"))
+	read := func(rows func(types.Provenance) []types.Occurrence) ([]types.Occurrence, []types.SourceRecord) {
+		s, err := NewSQLite(filepath.Join(t.TempDir(), "ds.db"))
+		require.NoError(t, err)
+		defer func() { _ = s.Close() }()
+		require.NoError(t, s.AddBlob(blob, 6))
+		for _, p := range provs {
+			require.NoError(t, s.AddProvenance(blob, p))
+			require.NoError(t, s.AddOccurrences(blob, rows(p)))
+		}
+		occs, err := s.GetOccurrences(blob)
+		require.NoError(t, err)
+		sources, err := s.ListSources()
+		require.NoError(t, err)
+		return occs, sources
+	}
+	wantOccs, wantSources := read(types.OccurrencesOf)
+	occs, sources := read(LocationRows)
+	assert.Len(t, occs, 5)
+	assert.Equal(t, wantOccs, occs)
+	assert.Equal(t, wantSources, sources)
 }
 
 func TestSQLite_HostilePathLeavesFindingsTable(t *testing.T) {
