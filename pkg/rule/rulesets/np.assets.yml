@@ -30,3 +30,4 @@ rulesets:
   - np.segment.1      # Segment Public API Token
   - np.shopify.1      # Shopify Domain
   - np.twitter.1      # Twitter Client ID
+  - titus.acr.1       # Azure Container Registry Repository

@@ -4234,6 +4234,14 @@
               "helpUri": "https://developer.zendesk.com/api-reference/"
             },
             {
+              "id": "titus.acr.1",
+              "name": "Azure Container Registry Repository",
+              "shortDescription": {
+                "text": "The address of an Azure container registry, with the image repository when one is given. It is not a credential, but it shows which registries are in use, and a registry may allow anonymous pulls.\n"
+              },
+              "helpUri": "https://learn.microsoft.com/en-us/azure/container-registry/container-registry-endpoint-reference"
+            },
+            {
               "id": "titus.http-json.1",
               "name": "HTTP Basic Authentication in JSON Header Record",
               "shortDescription": {

@@ -1,0 +1,34 @@
+rules:
+  - name: Azure Container Registry Repository
+    id: titus.acr.1
+    base_score: 20
+    pattern: |
+      (?xi)
+      (?: %2F | \\[nrt] | \b )                      (?# URL-encoded slash or escaped newline before the name )
+      (?P<repository>
+        [a-z0-9] [a-z0-9-]{3,62} [a-z0-9]           (?# registry name, with an optional -hash suffix )
+        (?: \. [a-z0-9]+ \. (?: geo | data ) )?     (?# regional and data endpoints )
+        \.azurecr\. (?: io | cn | us | de ) \b
+        (?: / [a-z0-9]+ (?: [._-]+ [a-z0-9]+ )* ){0,10}   (?# repository path, without tag or digest )
+      )
+    examples:
+      - 'FROM contosoteam.azurecr.io/web/frontend:1.2.3'
+      - 'https://contosoteam.azurecr.io'
+      - 'image: "contosoteam-abc123hash.azurecr.io/api@sha256:0123456789abcdef"'
+      - 'docker login contosoteam.eastus.geo.azurecr.io'
+      - 'contosoteam.westeurope.data.azurecr.io'
+      - 'https%3A%2F%2Fcontosoteam.azurecr.us'
+      - 'contosoteam.azurecr.cn/samples/nginx'
+    negative_examples:
+      - '*.azurecr.io'
+      - '<registry>.azurecr.io/app'
+      - '${REGISTRY}.azurecr.io/app'
+      - 'azurecr.io'
+      - 'contosoteam.azurecr.iot'
+    references:
+      - https://learn.microsoft.com/en-us/azure/container-registry/container-registry-endpoint-reference
+    categories: [api, identifier]
+    description: >
+      The address of an Azure container registry, with the image repository when
+      one is given. It is not a credential, but it shows which registries are in
+      use, and a registry may allow anonymous pulls.

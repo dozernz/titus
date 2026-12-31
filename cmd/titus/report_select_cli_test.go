@@ -37,6 +37,7 @@ import (
 // trailing comma because commit_url now follows it.
 // LAB-7527 also added the kingfisher.orcarouter.1 rule block to report_sarif.golden
 // because origin/main's golden was stale (it predates pkg/rule/rules/orcarouter.yml).
+// The titus.acr.1 rule block was added with pkg/rule/rules/azure_container_registry.yml.
 
 type selJSONLoc struct {
 	Repository   *string `json:"repository"`
