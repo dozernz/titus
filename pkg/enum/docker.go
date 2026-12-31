@@ -23,6 +23,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"github.com/klauspost/compress/gzip"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/praetorian-inc/titus/pkg/netpolicy"
@@ -459,6 +460,16 @@ func openOCILayout(dir string) (v1.Image, error) {
 func (e *DockerImageEnumerator) processLayer(ctx context.Context, layerName string, r io.Reader, callback func(content []byte, blobID types.BlobID, prov types.Provenance) error) error {
 	reader := bufio.NewReader(r)
 	prefix, _ := reader.Peek(512)
+	if bytes.HasPrefix(prefix, []byte{0x1f, 0x8b, 8}) {
+		// Some images were published with layers that are gzipped twice.
+		inner, err := gzip.NewReader(reader)
+		if err != nil {
+			return fmt.Errorf("reading docker layer %s: %w", layerName, err)
+		}
+		defer func() { _ = inner.Close() }()
+		reader = bufio.NewReader(inner)
+		prefix, _ = reader.Peek(512)
+	}
 	prefix = bytes.Clone(prefix)
 	tr := tar.NewReader(reader)
 	firstHeader := true
