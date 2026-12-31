@@ -47,6 +47,7 @@ var (
 	serveRulesPath         string
 	serveRulesInclude      string
 	serveRulesExclude      string
+	serveRulesAdd          string
 	serveRuleset           string
 	serveIncludeNoisy      bool
 	serveWorkers           int
@@ -79,6 +80,7 @@ func init() {
 	serveCmd.Flags().StringVar(&serveRulesPath, "rules", "", "Path to custom rules file or directory")
 	serveCmd.Flags().StringVar(&serveRulesInclude, "rules-include", "", "Include rules matching regex pattern (comma-separated)")
 	serveCmd.Flags().StringVar(&serveRulesExclude, "rules-exclude", "", "Exclude rules matching regex pattern (comma-separated)")
+	serveCmd.Flags().StringVar(&serveRulesAdd, "rules-add", "", rulesAddUsage)
 	serveCmd.Flags().StringVar(&serveRuleset, "ruleset", "all", "Ruleset to use: default, np.assets, np.hashes, all (all = no filtering)")
 	serveCmd.Flags().BoolVar(&serveIncludeNoisy, "include-noisy", true, "Enable rules marked noisy: true (high false-positive rate)")
 	serveCmd.Flags().IntVar(&serveWorkers, "workers", runtime.NumCPU(), "Number of requests with an id processed concurrently, and of parallel scan workers")
@@ -96,7 +98,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	rules, err := loadRules(serveRulesPath, serveRulesInclude, serveRulesExclude, serveRuleset, serveIncludeNoisy)
+	rules, err := loadRules(serveRulesPath, serveRulesInclude, serveRulesExclude, serveRulesAdd, serveRuleset, serveIncludeNoisy)
 	if err != nil {
 		return fmt.Errorf("loading rules: %w", err)
 	}

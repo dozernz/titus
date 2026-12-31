@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "surfaceHash": "sha256:0e86bb31b013a20b27a500fd3dc92b245c65a6fce76281bdb5ecc337faf50f4b",
+  "surfaceHash": "sha256:56b18f5a45caac0c7f2ed00a6f40518e3b96108ea203e8d88d6820e60ad287dd",
   "commands": [
     {
       "path": "titus",
@@ -195,6 +195,11 @@
           "usage": "Path to custom rules file or directory (merged with builtins)"
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)"
@@ -280,6 +285,11 @@
           "usage": "Path to custom rules file or directory (merged with builtins)"
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)"
@@ -362,6 +372,12 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)",
+          "inherited": true
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
           "inherited": true
         },
         {
@@ -470,6 +486,12 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)",
+          "inherited": true
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
           "inherited": true
         },
         {
@@ -599,6 +621,12 @@
           "inherited": true
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
+          "inherited": true
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)",
@@ -713,6 +741,12 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)",
+          "inherited": true
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
           "inherited": true
         },
         {
@@ -846,6 +880,11 @@
           "usage": "Path to custom rules file or directory (merged with builtins)"
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)"
@@ -977,6 +1016,12 @@
           "inherited": true
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
+          "inherited": true
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)",
@@ -1101,6 +1146,11 @@
           "usage": "Path to custom rules file or directory (merged with builtins)"
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)"
@@ -1219,6 +1269,12 @@
           "inherited": true
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
+          "inherited": true
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)",
@@ -1303,6 +1359,12 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)",
+          "inherited": true
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
           "inherited": true
         },
         {
@@ -1396,6 +1458,12 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)",
+          "inherited": true
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
           "inherited": true
         },
         {
@@ -1497,6 +1565,12 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)",
+          "inherited": true
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
           "inherited": true
         },
         {
@@ -1603,6 +1677,12 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)",
+          "inherited": true
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
           "inherited": true
         },
         {
@@ -1725,6 +1805,12 @@
           "inherited": true
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
+          "inherited": true
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)",
@@ -1828,6 +1914,12 @@
           "inherited": true
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
+          "inherited": true
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)",
@@ -1926,6 +2018,12 @@
           "inherited": true
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
+          "inherited": true
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)",
@@ -2016,6 +2114,12 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)",
+          "inherited": true
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)",
           "inherited": true
         },
         {
@@ -2181,6 +2285,11 @@
           "usage": "Path to custom rules file or directory (merged with builtins)"
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)"
@@ -2308,6 +2417,11 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)"
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
         },
         {
           "name": "rules-exclude",
@@ -2439,6 +2553,11 @@
           "usage": "Path to custom rules file or directory (merged with builtins)"
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)"
@@ -2562,6 +2681,11 @@
           "usage": "Path to custom rules file or directory (merged with builtins)"
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)"
@@ -2678,6 +2802,11 @@
           "usage": "Path to custom rules file or directory (merged with builtins)"
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)"
@@ -2758,6 +2887,11 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)"
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
         },
         {
           "name": "rules-exclude",
@@ -2846,6 +2980,11 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)"
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
         },
         {
           "name": "rules-exclude",
@@ -3472,6 +3611,11 @@
           "usage": "Path to custom rules file or directory"
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)"
@@ -3648,6 +3792,11 @@
           "usage": "Path to custom rules file or directory"
         },
         {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+        },
+        {
           "name": "rules-exclude",
           "type": "string",
           "usage": "Exclude rules matching regex pattern (comma-separated)"
@@ -3741,6 +3890,11 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)"
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
         },
         {
           "name": "rules-exclude",
@@ -3845,6 +3999,11 @@
           "name": "rules",
           "type": "string",
           "usage": "Path to custom rules file or directory (merged with builtins)"
+        },
+        {
+          "name": "rules-add",
+          "type": "string",
+          "usage": "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
         },
         {
           "name": "rules-exclude",

@@ -99,7 +99,7 @@ func TestRootCmd_OldCommandsAreDeprecated(t *testing.T) {
 // Flag inheritance: enum persistent flags
 // ---------------------------------------------------------------------------
 
-// TestEnumCmd_PersistentFlags verifies that each of the 7 shared scan flags is
+// TestEnumCmd_PersistentFlags verifies that each of the 8 shared scan flags is
 // registered as a persistent flag on enumCmd (so all service subcommands
 // inherit them without re-registering).
 func TestEnumCmd_PersistentFlags(t *testing.T) {
@@ -112,6 +112,7 @@ func TestEnumCmd_PersistentFlags(t *testing.T) {
 		{"rules", ""},
 		{"rules-include", ""},
 		{"rules-exclude", ""},
+		{"rules-add", ""},
 		{"ruleset", "default"},
 		{"include-noisy", "false"},
 	}

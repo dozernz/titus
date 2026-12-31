@@ -3,7 +3,7 @@
 # titus CLI reference
 
 Every command, alias and flag below is derived from the cobra command tree, not from prose.
-Schema version 1, surface hash `sha256:0e86bb31b013a20b27a500fd3dc92b245c65a6fce76281bdb5ecc337faf50f4b`.
+Schema version 1, surface hash `sha256:56b18f5a45caac0c7f2ed00a6f40518e3b96108ea203e8d88d6820e60ad287dd`.
 
 Regenerate with `make cli-docs` after adding, removing or renaming a command or a flag.
 
@@ -133,6 +133,7 @@ Shrink a datastore written by an older version
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--rate-limit` |  | float64 | `5` | Requests per second |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -164,6 +165,7 @@ Enumerate remote services for secrets
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -203,6 +205,7 @@ Scan a Confluence instance for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -234,6 +237,7 @@ Scan Discord servers for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -271,6 +275,7 @@ Scan Google Drive for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -308,6 +313,7 @@ Scan GitHub repositories for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -333,6 +339,7 @@ Scan GitHub repository or organization
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--rate-limit` |  | float64 | `0` | Delay in seconds between repository clones (e.g., 2 or 0.5; 0 = no delay) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -381,6 +388,7 @@ Scan GitLab projects
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -406,6 +414,7 @@ Scan GitLab project or group
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--rate-limit` |  | float64 | `0` | Delay in seconds between project clones (e.g., 2 or 0.5; 0 = no delay) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -450,6 +459,7 @@ Scan a Jira instance for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -478,6 +488,7 @@ Scan a Linear workspace for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -510,6 +521,7 @@ Scan Microsoft 365 services for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -540,6 +552,7 @@ Scan SharePoint sites for secrets
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--refresh-token` |  | string |  | Microsoft refresh token (or SHAREPOINT_REFRESH_TOKEN env) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -574,6 +587,7 @@ Scan a Notion workspace for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -608,6 +622,7 @@ Scan a ServiceNow instance for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -639,6 +654,7 @@ Scan a Slack workspace for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -670,6 +686,7 @@ Scan Trello boards for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -701,6 +718,7 @@ Scan a Zendesk instance for secrets
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--quiet` | `-q` | bool | `false` | Quiet mode (errors only) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -749,6 +767,7 @@ Interactively explore scan results
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--rate-limit` |  | float64 | `0` | Delay in seconds between repository clones (e.g., 2 or 0.5; 0 = no delay) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -786,6 +805,7 @@ Interactively explore scan results
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--rate-limit` |  | float64 | `0` | Delay in seconds between repository clones (e.g., 2 or 0.5; 0 = no delay) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -823,6 +843,7 @@ Interactively explore scan results
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--rate-limit` |  | float64 | `0` | Delay in seconds between project clones (e.g., 2 or 0.5; 0 = no delay) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -859,6 +880,7 @@ Interactively explore scan results
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--rate-limit` |  | float64 | `0` | Delay in seconds between project clones (e.g., 2 or 0.5; 0 = no delay) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -894,6 +916,7 @@ Interactively explore scan results
 | `--projects` |  | string |  | Comma-separated project keys to scan (empty = all) |
 | `--rate-limit` |  | float64 | `5` | Requests per second |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -923,6 +946,7 @@ Interactively explore scan results
 | `--include-noisy` |  | bool | `false` | Include noisy rules that may produce more false positives |
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -953,6 +977,7 @@ Interactively explore scan results
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--page` |  | string |  | Scan a single page (URL or page ID) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -1152,6 +1177,7 @@ Scan a target for secrets
 | `--output` |  | string | `titus.ds` | Output datastore path (:memory: for in-memory, :auto: to derive from target name) |
 | `--readers` |  | int | `0` | Number of parallel file readers (0 = NumCPU) |
 | `--rules` |  | string |  | Path to custom rules file or directory |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all (all = no filtering) |
@@ -1197,6 +1223,7 @@ Run as streaming server for Burp extension integration
 | `--include-noisy` |  | bool | `true` | Enable rules marked noisy: true (high false-positive rate) |
 | `--max-file-size` |  | int64 | `10485760` | Maximum file size to scan (bytes) |
 | `--rules` |  | string |  | Path to custom rules file or directory |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `all` | Ruleset to use: default, np.assets, np.hashes, all (all = no filtering) |
@@ -1228,6 +1255,7 @@ Run as streaming server for Burp extension integration
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--refresh-token` |  | string |  | Microsoft refresh token (or SHAREPOINT_REFRESH_TOKEN env) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |
@@ -1261,6 +1289,7 @@ Run as streaming server for Burp extension integration
 | `--output` |  | string | `titus.db` | Output database path (:memory: for in-memory, :auto: to derive from target name) |
 | `--rate-limit` |  | float64 | `0.75` | API requests per second (default 0.75, Slack Tier 3 = 50 req/min) |
 | `--rules` |  | string |  | Path to custom rules file or directory (merged with builtins) |
+| `--rules-add` |  | string |  | Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated) |
 | `--rules-exclude` |  | string |  | Exclude rules matching regex pattern (comma-separated) |
 | `--rules-include` |  | string |  | Include rules matching regex pattern (comma-separated) |
 | `--ruleset` |  | string | `default` | Ruleset to use: default, np.assets, np.hashes, all |

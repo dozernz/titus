@@ -53,6 +53,7 @@ var (
 	scanRulesPath                  string
 	scanRulesInclude               string
 	scanRulesExclude               string
+	scanRulesAdd                   string
 	scanOutputPath                 string
 	scanOutputFormat               string
 	scanGit                        bool
@@ -119,6 +120,7 @@ func init() {
 	scanCmd.Flags().StringVar(&scanRulesPath, "rules", "", "Path to custom rules file or directory")
 	scanCmd.Flags().StringVar(&scanRulesInclude, "rules-include", "", "Include rules matching regex pattern (comma-separated)")
 	scanCmd.Flags().StringVar(&scanRulesExclude, "rules-exclude", "", "Exclude rules matching regex pattern (comma-separated)")
+	scanCmd.Flags().StringVar(&scanRulesAdd, "rules-add", "", rulesAddUsage)
 	scanCmd.Flags().StringVar(&scanRuleset, "ruleset", "default", "Ruleset to use: default, np.assets, np.hashes, all (all = no filtering)")
 	scanCmd.Flags().StringVar(&scanOutputPath, "output", "titus.ds", "Output datastore path (:memory: for in-memory, :auto: to derive from target name)")
 	scanCmd.Flags().StringVar(&scanOutputFormat, "format", "human", "Output format: json, sarif, human")
@@ -343,7 +345,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 	}
 
 	// Load rules
-	rules, err := loadRules(scanRulesPath, scanRulesInclude, scanRulesExclude, scanRuleset, scanIncludeNoisy)
+	rules, err := loadRules(scanRulesPath, scanRulesInclude, scanRulesExclude, scanRulesAdd, scanRuleset, scanIncludeNoisy)
 	if err != nil {
 		return fmt.Errorf("loading rules: %w", err)
 	}
@@ -789,10 +791,14 @@ func drainTimedOutMatches(ctx context.Context, m matcher.Matcher, s store.Store,
 // HELPERS
 // =============================================================================
 
-func loadRules(path, include, exclude, rulesetID string, includeNoisy bool) ([]*types.Rule, error) {
+const rulesAddUsage = "Add rules to the selected ones by ID, or by a regex for the whole ID, e.g. titus.acr.1 (comma-separated)"
+
+// loadRules returns the rules of the ruleset that pass include, plus the rules
+// that add names, minus those that match exclude.
+func loadRules(path, include, exclude, add, rulesetID string, includeNoisy bool) ([]*types.Rule, error) {
 	loader := rule.NewLoader()
 
-	var rules []*types.Rule
+	var rules, all []*types.Rule
 	var err error
 
 	if path != "" {
@@ -806,12 +812,14 @@ func loadRules(path, include, exclude, rulesetID string, includeNoisy bool) ([]*
 			return nil, err
 		}
 		rules = append(builtins, custom...)
+		all = rules
 	} else {
 		// Builtin rules
 		rules, err = loader.LoadBuiltinRules()
 		if err != nil {
 			return nil, err
 		}
+		all = rules
 
 		// Apply ruleset filtering (skip if "all")
 		if rulesetID != "all" {
@@ -835,15 +843,14 @@ func loadRules(path, include, exclude, rulesetID string, includeNoisy bool) ([]*
 	rules = rule.FilterNoisy(rules, includeNoisy)
 
 	// Apply regex filtering if patterns specified
-	if include != "" || exclude != "" {
-		config := rule.FilterConfig{
-			Include: rule.ParsePatterns(include),
-			Exclude: rule.ParsePatterns(exclude),
-		}
-		rules, err = rule.Filter(rules, config)
-		if err != nil {
-			return nil, fmt.Errorf("filtering rules: %w", err)
-		}
+	if rules, err = rule.Filter(rules, rule.FilterConfig{Include: rule.ParsePatterns(include)}); err != nil {
+		return nil, fmt.Errorf("filtering rules: %w", err)
+	}
+	if rules, err = rule.Add(rules, all, rule.ParsePatterns(add)); err != nil {
+		return nil, fmt.Errorf("adding rules: %w", err)
+	}
+	if rules, err = rule.Filter(rules, rule.FilterConfig{Exclude: rule.ParsePatterns(exclude)}); err != nil {
+		return nil, fmt.Errorf("filtering rules: %w", err)
 	}
 
 	return rules, nil
@@ -1287,7 +1294,7 @@ func runRepoScan(cmd *cobra.Command, rt repoTarget) error {
 	cloneEnum.Token = token
 
 	// Load rules
-	rules, err := loadRules(scanRulesPath, scanRulesInclude, scanRulesExclude, scanRuleset, scanIncludeNoisy)
+	rules, err := loadRules(scanRulesPath, scanRulesInclude, scanRulesExclude, scanRulesAdd, scanRuleset, scanIncludeNoisy)
 	if err != nil {
 		return fmt.Errorf("loading rules: %w", err)
 	}
@@ -1513,7 +1520,7 @@ func runRepoScan(cmd *cobra.Command, rt repoTarget) error {
 // runS3Scan handles scanning of S3 buckets detected from s3:// URLs.
 func runS3Scan(cmd *cobra.Command, bucket, prefix string) error {
 	// Load rules
-	rules, err := loadRules(scanRulesPath, scanRulesInclude, scanRulesExclude, scanRuleset, scanIncludeNoisy)
+	rules, err := loadRules(scanRulesPath, scanRulesInclude, scanRulesExclude, scanRulesAdd, scanRuleset, scanIncludeNoisy)
 	if err != nil {
 		return fmt.Errorf("loading rules: %w", err)
 	}
@@ -1784,7 +1791,7 @@ func runAsanaScan(cmd *cobra.Command, scope enum.AsanaScope, gid string) error {
 		return fmt.Errorf("asana token is required: set ASANA_TOKEN")
 	}
 
-	rules, err := loadRules(scanRulesPath, scanRulesInclude, scanRulesExclude, scanRuleset, scanIncludeNoisy)
+	rules, err := loadRules(scanRulesPath, scanRulesInclude, scanRulesExclude, scanRulesAdd, scanRuleset, scanIncludeNoisy)
 	if err != nil {
 		return fmt.Errorf("loading rules: %w", err)
 	}
@@ -2080,7 +2087,7 @@ func runGDriveScan(cmd *cobra.Command, scope enum.GDriveScope, driveID string) e
 	}
 
 	// Load rules
-	rules, err := loadRules(scanRulesPath, scanRulesInclude, scanRulesExclude, scanRuleset, scanIncludeNoisy)
+	rules, err := loadRules(scanRulesPath, scanRulesInclude, scanRulesExclude, scanRulesAdd, scanRuleset, scanIncludeNoisy)
 	if err != nil {
 		return fmt.Errorf("loading rules: %w", err)
 	}

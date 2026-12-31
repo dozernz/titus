@@ -331,6 +331,9 @@ titus rules list
 # Scan with only specific rules (e.g., AWS and GCP credentials)
 titus scan path/to/code --rules-include "aws,gcp"
 
+# Add rules that are off by default, such as Azure container registry addresses
+titus scan path/to/code --rules-add titus.acr.1
+
 # Exclude rules by pattern
 titus scan path/to/code --rules-exclude "kingfisher.generic"
 

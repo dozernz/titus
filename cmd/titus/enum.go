@@ -18,6 +18,7 @@ var (
 	enumRulesPath    string
 	enumRulesInclude string
 	enumRulesExclude string
+	enumRulesAdd     string
 	enumRuleset      string
 	enumIncludeNoisy bool
 )
@@ -39,6 +40,7 @@ func registerEnumScanFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&enumRulesPath, "rules", "", "Path to custom rules file or directory (merged with builtins)")
 	fs.StringVar(&enumRulesInclude, "rules-include", "", "Include rules matching regex pattern (comma-separated)")
 	fs.StringVar(&enumRulesExclude, "rules-exclude", "", "Exclude rules matching regex pattern (comma-separated)")
+	fs.StringVar(&enumRulesAdd, "rules-add", "", rulesAddUsage)
 	fs.StringVar(&enumRuleset, "ruleset", "default", "Ruleset to use: default, np.assets, np.hashes, all")
 	fs.BoolVar(&enumIncludeNoisy, "include-noisy", false, "Include noisy rules that may produce more false positives")
 }
@@ -59,7 +61,7 @@ func runEnumScan(cmd *cobra.Command, enumerator enum.Enumerator, service string)
 		return fmt.Errorf("unsupported output format %q (expected human or json)", enumFormat)
 	}
 
-	rules, err := loadRules(enumRulesPath, enumRulesInclude, enumRulesExclude, enumRuleset, enumIncludeNoisy)
+	rules, err := loadRules(enumRulesPath, enumRulesInclude, enumRulesExclude, enumRulesAdd, enumRuleset, enumIncludeNoisy)
 	if err != nil {
 		return fmt.Errorf("loading rules: %w", err)
 	}

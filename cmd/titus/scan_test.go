@@ -307,7 +307,7 @@ func TestCreateEnumerator_InvalidTarget(t *testing.T) {
 }
 
 func TestLoadRules_DefaultRuleset(t *testing.T) {
-	rules, err := loadRules("", "", "", "default", false)
+	rules, err := loadRules("", "", "", "", "default", false)
 	require.NoError(t, err)
 	ruleIDs := make(map[string]bool)
 	for _, r := range rules {
@@ -319,7 +319,7 @@ func TestLoadRules_DefaultRuleset(t *testing.T) {
 }
 
 func TestLoadRules_AllRuleset(t *testing.T) {
-	rules, err := loadRules("", "", "", "all", false)
+	rules, err := loadRules("", "", "", "", "all", false)
 	require.NoError(t, err)
 	ruleIDs := make(map[string]bool)
 	for _, r := range rules {
@@ -330,12 +330,12 @@ func TestLoadRules_AllRuleset(t *testing.T) {
 }
 
 func TestLoadRules_UnknownRuleset(t *testing.T) {
-	_, err := loadRules("", "", "", "bogus", false)
+	_, err := loadRules("", "", "", "", "bogus", false)
 	assert.Error(t, err, "expected error for unknown ruleset")
 }
 
 func TestLoadRules_RulesetThenIncludeExclude(t *testing.T) {
-	rules, err := loadRules("", "np\\.aws\\.", "", "default", false)
+	rules, err := loadRules("", "np\\.aws\\.", "", "", "default", false)
 	require.NoError(t, err)
 	ruleIDs := make(map[string]bool)
 	for _, r := range rules {
@@ -346,7 +346,7 @@ func TestLoadRules_RulesetThenIncludeExclude(t *testing.T) {
 }
 
 func TestLoadRules_AssetsRuleset(t *testing.T) {
-	rules, err := loadRules("", "", "", "np.assets", false)
+	rules, err := loadRules("", "", "", "", "np.assets", false)
 	require.NoError(t, err)
 	ruleIDs := make(map[string]bool)
 	for _, r := range rules {
@@ -354,6 +354,34 @@ func TestLoadRules_AssetsRuleset(t *testing.T) {
 	}
 	assert.True(t, ruleIDs["np.aws.1"], "np.aws.1 should be in np.assets ruleset")
 	assert.False(t, ruleIDs["np.aws.2"], "np.aws.2 (secret) should not be in np.assets ruleset")
+}
+
+func TestLoadRules_Add(t *testing.T) {
+	load := func(include, exclude, add string) map[string]bool {
+		rules, err := loadRules("", include, exclude, add, "default", false)
+		require.NoError(t, err)
+		ids := make(map[string]bool)
+		for _, r := range rules {
+			assert.False(t, ids[r.ID], "%s is loaded twice", r.ID)
+			ids[r.ID] = true
+		}
+		return ids
+	}
+	base := load("", "", "")
+	assert.False(t, base["titus.acr.1"])
+
+	ids := load("", "", "titus.acr.1, np.aws.1, np.aws.2, np.ccn.1") // an asset rule, one that is a prefix of others, a default one, a noisy one
+	assert.Len(t, ids, len(base)+3)
+	assert.True(t, ids["titus.acr.1"] && ids["np.aws.1"] && ids["np.ccn.1"])
+
+	ids = load("^np.slack.2$", "", `np\.pwhash\..*`)
+	assert.Len(t, ids, 6, "added on top of --rules-include")
+	assert.False(t, load("", "acr", "titus.acr.1")["titus.acr.1"], "--rules-exclude wins")
+
+	for _, add := range []string{"titus.acr", "np.aws(", "nope.1"} {
+		_, err := loadRules("", "", "", add, "default", false)
+		assert.Error(t, err, add)
+	}
 }
 
 func TestScanCommand_IgnoreFlag(t *testing.T) {
@@ -607,7 +635,7 @@ func TestLoadRules_CustomPathMergedWithBuiltins(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	rules, err := loadRules(f.Name(), "", "", "default", false)
+	rules, err := loadRules(f.Name(), "", "", "", "default", false)
 	require.NoError(t, err)
 
 	// Custom rule must be present
@@ -645,7 +673,7 @@ func TestLoadRules_CustomRuleMissingBaseScore_Rejected(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	_, err = loadRules(f.Name(), "", "", "default", false)
+	_, err = loadRules(f.Name(), "", "", "", "default", false)
 	if err == nil {
 		t.Error("expected error for custom rule missing base_score, got nil")
 	}

@@ -75,6 +75,38 @@ func Filter(rules []*types.Rule, config FilterConfig) ([]*types.Rule, error) {
 	return filtered, nil
 }
 
+// Add returns selected plus the rules of all whose whole ID matches a pattern,
+// without duplicates. A pattern is a rule ID or a regex. One that matches no
+// rule is an error, so that a mistyped ID is not silently ignored.
+func Add(selected, all []*types.Rule, patterns []string) ([]*types.Rule, error) {
+	have := make(map[string]bool, len(selected))
+	for _, r := range selected {
+		have[r.ID] = true
+	}
+	result := selected[:len(selected):len(selected)]
+	for _, pattern := range patterns {
+		re, err := regexp.Compile("^(?:" + pattern + ")$")
+		if err != nil {
+			return nil, fmt.Errorf("invalid regex pattern %q: %w", pattern, err)
+		}
+		found := false
+		for _, r := range all {
+			if !re.MatchString(r.ID) {
+				continue
+			}
+			found = true
+			if !have[r.ID] {
+				have[r.ID] = true
+				result = append(result, r)
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("no rule has the ID %q (see 'titus rules list --include-noisy')", pattern)
+		}
+	}
+	return result, nil
+}
+
 // =============================================================================
 // HELPERS
 // =============================================================================
